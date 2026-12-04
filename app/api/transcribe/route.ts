@@ -1,5 +1,7 @@
 import { requireProfessional } from '@/lib/auth/session';
-import { BudgetUnavailable, BUDGET_REACHED_MSG, addAiCost, remainingMicros, whisperCostMicros } from '@/lib/assistant/budget';
+import {
+  BudgetUnavailable, BUDGET_REACHED_MSG, addAiCost, addSetupCost, remainingMicros, setupRemainingMicros, whisperCostMicros,
+} from '@/lib/assistant/budget';
 import { accessBlockForProfessional } from '@/lib/subscription/access';
 import { ACCESS_BLOCK_MESSAGE } from '@/lib/subscription/access-rules';
 
@@ -14,10 +16,15 @@ export async function POST(req: Request) {
     const block = await accessBlockForProfessional(professionalId);
     if (block) return new Response(ACCESS_BLOCK_MESSAGE[block], { status: 402 });
 
+    // Ditado dentro da montagem da conta com a Ana (/comecar): conta no limite
+    // da montagem, não no teto do mês.
+    const montagem = new URL(req.url).searchParams.get('montagem') === '1';
+
     // Teto de IA do mês (migração v43); sem a migração, segue sem contar.
     let metered = true;
     try {
-      if ((await remainingMicros(professionalId)) <= 0) return new Response(BUDGET_REACHED_MSG, { status: 402 });
+      const left = montagem ? await setupRemainingMicros(professionalId) : await remainingMicros(professionalId);
+      if (left <= 0) return new Response(BUDGET_REACHED_MSG, { status: 402 });
     } catch (e) {
       if (!(e instanceof BudgetUnavailable)) throw e;
       metered = false;
@@ -56,7 +63,10 @@ export async function POST(req: Request) {
 
     const data = await response.json();
     const text: string = data?.text?.trim() || '';
-    if (metered) await addAiCost(professionalId, whisperCostMicros(Number(data?.duration) || 0)).catch(() => {});
+    if (metered) {
+      const cost = whisperCostMicros(Number(data?.duration) || 0);
+      await (montagem ? addSetupCost(professionalId, cost) : addAiCost(professionalId, cost)).catch(() => {});
+    }
 
     return new Response(JSON.stringify({ text }), {
       headers: { 'Content-Type': 'application/json' },

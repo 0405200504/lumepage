@@ -35,36 +35,6 @@ function signupErrorMessage(message: string | undefined): string {
   return message || 'Erro ao realizar cadastro.';
 }
 
-/**
- * Marca o tutorial de boas-vindas como visto — na CONTA, não no aparelho.
- *
- * Antes isso morava só no localStorage, então quem fazia o tour no computador
- * e depois entrava pelo celular era tratada como primeira viagem de novo. A
- * memória do navegador continua existindo (é ela que guarda em qual passo a
- * pessoa parou), mas quem decide se o tour abre sozinho é este carimbo.
- *
- * Banco sem a migração v40: o upsert repete sem a coluna e devolve sucesso —
- * volta a valer o comportamento antigo, por aparelho, em vez de dar erro.
- */
-export async function marcarTourConcluidoAction(professionalId: string) {
-  try {
-    if (!professionalId) return { success: false };
-    if (isDemo(professionalId)) return { success: true };
-    if (!await authorizeAction(professionalId)) {
-      return { success: false, error: 'Não autorizado.' };
-    }
-    await dbService.upsertProfessional({
-      id: professionalId,
-      tour_completed_at: new Date().toISOString(),
-    });
-    return { success: true };
-  } catch {
-    // Não vale quebrar a tela por causa do tutorial: se não gravou, ele
-    // reaparece no próximo aparelho e a pessoa fecha de novo.
-    return { success: false };
-  }
-}
-
 // 1. Atualizar Cadastro do Profissional
 export async function updateProfessionalAction(professionalId: string, data: Partial<Professional>) {
   try {
@@ -459,7 +429,7 @@ export async function registerProfessionalAction(data: {
         public_bio: null,
         status: 'active',
         // Cadastro pelo formulário já traz negócio e WhatsApp — não precisa
-        // passar pela tela de boas-vindas (/bem-vinda), só quem entra pelo Google.
+        // passar pelos dados da configuração guiada (/comecar), só quem entra pelo Google.
         onboarding_completed_at: new Date().toISOString(),
       });
 
@@ -641,23 +611,26 @@ export async function resendConfirmationAction(email: string) {
   return generic;
 }
 
-// 12. Boas-vindas (/bem-vinda) — completa a conta criada com o Google
+// 12. Configuração guiada (/comecar) — completa a conta criada com o Google
 /**
  * Quem entra pelo Google não preenche o formulário de cadastro: a conta nasce
  * com o nome do perfil Google, sem WhatsApp e com um endereço público chutado.
  * Esta action recebe o que falta, marca a conta como completa e manda o e-mail
  * de boas-vindas (que o cadastro por senha já enviava).
+ *
+ * O link é opcional: na configuração guiada ele só é mostrado (e trocado, se
+ * ela quiser) no fim, quando ela já entende para que ele serve.
  */
 export async function completeOnboardingAction(data: {
   name: string;
   brandName: string;
   whatsapp: string;
-  slug: string;
+  slug?: string;
 }) {
   const session = await authService.getCurrentUser('pro');
   const professionalId = session?.professional_id;
   if (!professionalId) return { success: false, error: 'Sessão expirada. Entre de novo.' };
-  if (isDemo(professionalId)) return { success: true, slug: data.slug };
+  if (isDemo(professionalId)) return { success: true, slug: data.slug ?? '' };
 
   const name = data.name.trim();
   const brandName = data.brandName.trim();
@@ -671,12 +644,17 @@ export async function completeOnboardingAction(data: {
     return { success: false, error: 'Digite o WhatsApp com DDD. Ex.: (11) 91234-5678.' };
   }
 
-  const check = validateSlug(data.slug);
-  if (!check.ok) return { success: false, error: check.error || 'Endereço inválido.' };
-
   try {
     const prof = await dbService.getProfessionalById(professionalId);
     if (!prof) return { success: false, error: 'Conta não encontrada.' };
+
+    // Sem link escolhido: enquanto a conta não foi completada, o link atual é
+    // só o chute feito com o nome do Google — ele passa a seguir o nome do
+    // negócio, como a cliente vai procurar.
+    const desejado = data.slug
+      ?? (prof.onboarding_completed_at ? prof.slug : await slugLivre(brandName, professionalId));
+    const check = validateSlug(desejado);
+    if (!check.ok) return { success: false, error: check.error || 'Endereço inválido.' };
 
     if (prof.slug !== check.slug && await dbService.isSlugTaken(check.slug, professionalId)) {
       return { success: false, error: 'Esse endereço já está sendo usado. Tente outro.' };
@@ -692,7 +670,8 @@ export async function completeOnboardingAction(data: {
     });
 
     // Mesmo e-mail do cadastro por senha — quem entrou pelo Google nunca recebia.
-    if (prof.email) await enviarBoasVindas(prof.email, name);
+    // Só na primeira vez: na configuração guiada ela pode voltar e corrigir os dados.
+    if (prof.email && !prof.onboarding_completed_at) await enviarBoasVindas(prof.email, name);
 
     revalidatePath('/dashboard');
     revalidatePath(`/${check.slug}`);

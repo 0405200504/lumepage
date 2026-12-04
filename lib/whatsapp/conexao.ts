@@ -33,8 +33,11 @@ export type ResultadoConexao =
  *
  * `renovar`: a tela já tem um código e só quer o próximo — pula o webhook, que
  * já foi registrado na primeira chamada.
+ *
+ * `phone` (só dígitos, com DDI): pede o código de pareamento em vez do QR — é
+ * como conecta quem só tem o celular na mão.
  */
-export async function conectarWhatsApp(professionalId: string, opts: { renovar?: boolean } = {}): Promise<ResultadoConexao> {
+export async function conectarWhatsApp(professionalId: string, opts: { renovar?: boolean; phone?: string } = {}): Promise<ResultadoConexao> {
   let waSettings = await dbService.getWhatsAppSettings(professionalId).catch(() => null);
   let criada = false;
 
@@ -54,7 +57,7 @@ export async function conectarWhatsApp(professionalId: string, opts: { renovar?:
 
   // 3. QR Code para ler no celular — ou, se a sessão estava só pausada no
   //    servidor (hibernada), a reconexão sem código nenhum.
-  let result = await getUazapiQRCode(waSettings.uazapi_url, waSettings.uazapi_token);
+  let result = await getUazapiQRCode(waSettings.uazapi_url, waSettings.uazapi_token, opts.phone);
 
   // O servidor não conhece mais o token gravado (alguém apagou a instância no
   // painel da uazapi, por exemplo). Sem isto a conta ficava presa num erro
@@ -72,7 +75,7 @@ export async function conectarWhatsApp(professionalId: string, opts: { renovar?:
     }
     if (onde.state === 'moved' || onde.state === 'gone') {
       await registrarWebhook(professionalId, waSettings).catch(() => null);
-      result = await getUazapiQRCode(waSettings.uazapi_url, waSettings.uazapi_token);
+      result = await getUazapiQRCode(waSettings.uazapi_url, waSettings.uazapi_token, opts.phone);
     }
   }
 

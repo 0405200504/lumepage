@@ -5,8 +5,8 @@ import {
   Sparkles, ArrowRight, ArrowLeft, Check, Wand2,
   Phone, MapPin, Building2, User, Camera, Instagram, Upload,
 } from 'lucide-react';
-import { NICHE_LIST, type NicheId, type NichePreset, buildNicheConfig } from '@/lib/site/presets';
-import { getLook, resolveLook, SITE_LOOKS } from '@/lib/site/looks';
+import { NICHE_LIST, NICHE_PRESETS, type NicheId, type NichePreset, buildNicheConfig } from '@/lib/site/presets';
+import { getLook, lookIdsForNiche, resolveLook } from '@/lib/site/looks';
 import type { SiteConfig, SiteTheme } from '@/types/site';
 import { Modal } from '@/components/ui/Modal';
 import { LookPicker } from './LookPicker';
@@ -575,9 +575,7 @@ export function StepByStepWizardModal({
               <LookPicker
                 templateId={selectedTemplate}
                 theme={selectedTheme || FALLBACK_THEME}
-                priorityIds={SITE_LOOKS
-                  .filter(l => l.niches.includes(selectedNiche))
-                  .map(l => l.id)}
+                priorityIds={lookIdsForNiche(selectedNiche, NICHE_PRESETS[selectedNiche]?.recommendedLookId)}
                 onSelect={resolved => {
                   setSelectedTemplate(resolved.template.id);
                   setSelectedTheme(resolved.theme);

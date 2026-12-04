@@ -151,6 +151,42 @@ export async function addAiCost(professionalId: string, micros: number, voiceSec
   return Number(data ?? 0);
 }
 
+/* ---------------- montagem da conta com a Ana ---------------- */
+
+/**
+ * A montagem da conta com a Ana (/comecar) fica FORA do teto do mês: quem
+ * paga é a Lume, uma vez por conta (~R$ 1–2). Para não virar porta aberta,
+ * ela tem um limite próprio, que não renova — somado na mesma tabela, numa
+ * linha cujo "mês" é a palavra abaixo (as leituras do teto filtram pelo mês
+ * corrente e nunca enxergam esta linha).
+ */
+export const AI_SETUP_BUDGET_BRL = num(process.env.AI_SETUP_BUDGET_BRL, 5);
+export const SETUP_BUDGET_MICROS = Math.floor((AI_SETUP_BUDGET_BRL / AI_USD_BRL) * 1e6);
+const SETUP_KEY = 'montagem';
+
+/** Quanto ainda cabe na montagem desta conta (micro-dólares). */
+export async function setupRemainingMicros(professionalId: string) {
+  const { data, error } = await db()
+    .from('ai_usage_monthly')
+    .select('cost_usd_micros')
+    .eq('professional_id', professionalId)
+    .eq('month', SETUP_KEY)
+    .maybeSingle();
+  if (error) throw new BudgetUnavailable();
+  return SETUP_BUDGET_MICROS - Number(data?.cost_usd_micros ?? 0);
+}
+
+/** Soma um custo à montagem da conta. */
+export async function addSetupCost(professionalId: string, micros: number) {
+  const { error } = await db().rpc('lume_add_ai_usage', {
+    p_professional: professionalId,
+    p_month: SETUP_KEY,
+    p_cost_micros: Math.max(0, Math.ceil(micros)),
+    p_voice_seconds: 0,
+  });
+  if (error) throw new BudgetUnavailable();
+}
+
 /** Mensagem única para quem chegou ao teto. */
 export const BUDGET_REACHED_MSG = 'Você usou todo o limite da Ana deste mês. Ele renova no dia 1º.';
 

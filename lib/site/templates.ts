@@ -186,10 +186,104 @@ export const SITE_TEMPLATES: SiteTemplateMeta[] = [
       text: '#2c2a29', layout: 'split', titleFont: "'Playfair Display', serif",
     },
   },
+
+  // ── Coleção Ateliê ────────────────────────────────────────────────────────
+  // Quatro composições sobre a mesma base de acabamento (components/site/
+  // templates/Atelie.tsx). Ficam no fim da lista para não mudar o template
+  // padrão nem o de quem já publicou.
+  {
+    id: 'atelie-retrato',
+    name: 'Ateliê',
+    category: 'Retrato',
+    bestFor: 'Quem é a cara do próprio negócio: sobrancelhas, cílios, estética',
+    description:
+      'Sua foto num cartão com selo flutuante, título em dois tons e cartões brancos de sombra macia. O desenho mais elegante para quem atende sozinha.',
+    defaultFontPair: 'playfair-poppins',
+    defaultTheme: {
+      primary: '#875f46', secondary: '#d3ba9c', background: '#f7f2e9', foreground: '#2c2a29',
+      radius: 'soft', fontPair: 'playfair-poppins',
+    },
+    supportedSections: ALL,
+    preview: {
+      background: '#f7f2e9', surface: '#ffffff', accent: '#875f46',
+      text: '#2c2a29', layout: 'split', titleFont: "'Playfair Display', serif",
+    },
+  },
+  {
+    id: 'atelie-capa',
+    name: 'Maison',
+    category: 'Capa cheia',
+    bestFor: 'Barbearia, estúdio e salão com foto forte do espaço ou do trabalho',
+    description:
+      'A foto ocupa a tela inteira, com o título por cima. Serviços em lista de cardápio, seções numeradas e uma faixa final com título enorme.',
+    defaultFontPair: 'bodoni-jost',
+    defaultTheme: {
+      primary: '#cbb083', secondary: '#8a7a60', background: '#121110', foreground: '#f2ece1',
+      radius: 'sharp', fontPair: 'bodoni-jost',
+    },
+    supportedSections: ALL,
+    preview: {
+      background: '#121110', surface: '#1f1d1b', accent: '#cbb083',
+      text: '#f2ece1', layout: 'stacked', titleFont: "'Bodoni Moda', serif",
+    },
+  },
+  {
+    id: 'atelie-arco',
+    name: 'Galeria',
+    category: 'Arco',
+    bestFor: 'Unhas, cílios, spa e tudo que pede delicadeza',
+    description:
+      'Foto em arco com moldura de fio fino, tudo centralizado e muito respiro. Cara de boutique.',
+    defaultFontPair: 'cormorant-montserrat',
+    defaultTheme: {
+      primary: '#9a5d55', secondary: '#e7cdc3', background: '#fdf8f5', foreground: '#34282a',
+      radius: 'round', fontPair: 'cormorant-montserrat',
+    },
+    supportedSections: ALL,
+    preview: {
+      background: '#fdf8f5', surface: '#ffffff', accent: '#9a5d55',
+      text: '#34282a', layout: 'centered', titleFont: "'Cormorant Garamond', serif",
+    },
+  },
+  {
+    id: 'atelie-revista',
+    name: 'Revista',
+    category: 'Editorial',
+    bestFor: 'Quem tem portfólio forte e quer um visual de revista de moda',
+    description:
+      'Título enorme, foto deslocada para a borda, seções numeradas e depoimentos em frases grandes.',
+    defaultFontPair: 'bodoni-jost',
+    defaultTheme: {
+      primary: '#262422', secondary: '#c2b8a9', background: '#f5f2ec', foreground: '#1c1b1a',
+      radius: 'sharp', fontPair: 'bodoni-jost',
+    },
+    supportedSections: ALL,
+    preview: {
+      background: '#f5f2ec', surface: '#ffffff', accent: '#262422',
+      text: '#1c1b1a', layout: 'editorial', titleFont: "'Bodoni Moda', serif",
+    },
+  },
 ];
 
 /** Template padrão de quem ainda não escolheu (nunca deixa a página sem desenho). */
-export const DEFAULT_TEMPLATE_ID = 'editorial-nude';
+export const DEFAULT_TEMPLATE_ID = 'atelie-retrato';
+
+/** Desenhos da Coleção Ateliê — os que a escolha mostra primeiro. */
+export function isAtelieTemplate(id: string | null | undefined): boolean {
+  return typeof id === 'string' && id.startsWith('atelie-');
+}
+
+/**
+ * Os desenhos na ordem em que a escolha mostra: os da Coleção Ateliê na
+ * frente. (No cadastro eles ficam no FIM da lista de propósito: o primeiro
+ * item é o desenho de quem tem um id antigo ou inválido gravado.)
+ */
+export function templatesForPicker(): SiteTemplateMeta[] {
+  return [
+    ...SITE_TEMPLATES.filter(t => isAtelieTemplate(t.id)),
+    ...SITE_TEMPLATES.filter(t => !isAtelieTemplate(t.id)),
+  ];
+}
 
 export function getTemplateMeta(id: string | null | undefined): SiteTemplateMeta {
   return SITE_TEMPLATES.find(t => t.id === id) || SITE_TEMPLATES[0];

@@ -15,9 +15,10 @@
 
 import type { SiteTheme } from '@/types/site';
 
-export type PaletteGroupId = 'nude' | 'quente' | 'fria' | 'escura' | 'vibrante';
+export type PaletteGroupId = 'atelie' | 'nude' | 'quente' | 'fria' | 'escura' | 'vibrante';
 
 export const PALETTE_GROUP_LABEL: Record<PaletteGroupId, string> = {
+  atelie: 'Coleção Ateliê',
   nude: 'Nude & neutras',
   quente: 'Quentes e acolhedoras',
   fria: 'Frias e serenas',
@@ -35,6 +36,137 @@ export interface SitePalette {
 }
 
 export const SITE_PALETTES: SitePalette[] = [
+  // ── Coleção Ateliê ────────────────────────────────────────────────────────
+  // Feitas para os modelos Ateliê: `primary` é o tom forte (botão e título),
+  // `secondary` é o tom suave que vira fio, ícone e faixa de fundo. Os fundos
+  // claros têm COR (blush, lavanda, manteiga, pedra…), não só creme: é o que
+  // faz uma página não parecer igual à outra. As dez primeiras são claras.
+  {
+    id: 'atelie-vinho',
+    name: 'Blush & Vinho',
+    group: 'atelie',
+    bestFor: 'Unhas, cílios e marcas femininas com ar de grife',
+    colors: { primary: '#6a2233', secondary: '#dbb7ac', background: '#f7ece7', foreground: '#2b1b1f' },
+  },
+  {
+    id: 'atelie-rose',
+    name: 'Pérola & Rosé',
+    group: 'atelie',
+    bestFor: 'Estúdios delicados: lash, nails e noivas',
+    colors: { primary: '#9a5d55', secondary: '#e7cdc3', background: '#fdf8f5', foreground: '#34282a' },
+  },
+  {
+    id: 'atelie-lavanda',
+    name: 'Lavanda & Ameixa',
+    group: 'atelie',
+    bestFor: 'Lash, estética e quem tem o lilás como cor da marca',
+    colors: { primary: '#54335a', secondary: '#cbb9d2', background: '#f3eef4', foreground: '#2a202d' },
+  },
+  {
+    id: 'atelie-manteiga',
+    name: 'Manteiga & Cacau',
+    group: 'atelie',
+    bestFor: 'Salão, cabelo e bronze com clima quente e atual',
+    colors: { primary: '#5a3a28', secondary: '#dcc596', background: '#f7efd9', foreground: '#2b1e16' },
+  },
+  {
+    id: 'atelie-terracota',
+    name: 'Areia & Terracota',
+    group: 'atelie',
+    bestFor: 'Spa, massagem e estética com calor de coisa feita à mão',
+    colors: { primary: '#9c5233', secondary: '#e0bf9f', background: '#f6ecdf', foreground: '#2f231c' },
+  },
+  {
+    id: 'atelie-oliva',
+    name: 'Linho & Oliva',
+    group: 'atelie',
+    bestFor: 'Terapias, spa e marcas naturais',
+    colors: { primary: '#4c5636', secondary: '#c5c4a2', background: '#f1eee3', foreground: '#23261c' },
+  },
+  {
+    id: 'atelie-petroleo',
+    name: 'Névoa & Petróleo',
+    group: 'atelie',
+    bestFor: 'Clínica, estética avançada e quem quer parecer técnico',
+    colors: { primary: '#23474f', secondary: '#b3c5c4', background: '#eff2f0', foreground: '#18272b' },
+  },
+  {
+    id: 'atelie-ceu',
+    name: 'Céu & Marinho',
+    group: 'atelie',
+    bestFor: 'Clínica e consultório com ar limpo e confiável',
+    colors: { primary: '#1f3a5c', secondary: '#b5c6d8', background: '#eef2f6', foreground: '#17202c' },
+  },
+  {
+    id: 'atelie-pedra',
+    name: 'Pedra & Grafite',
+    group: 'atelie',
+    bestFor: 'Tom de pedra com tinta preta: sóbrio, de arquitetura',
+    colors: { primary: '#2b2927', secondary: '#b5a999', background: '#ebe5db', foreground: '#1f1d1b' },
+  },
+  {
+    id: 'atelie-carvao',
+    name: 'Papel & Tinta',
+    group: 'atelie',
+    bestFor: 'Preto no papel creme: o mais atemporal',
+    colors: { primary: '#262422', secondary: '#c2b8a9', background: '#f5f2ec', foreground: '#1c1b1a' },
+  },
+  {
+    id: 'atelie-noir',
+    name: 'Noir & Champagne',
+    group: 'atelie',
+    bestFor: 'Barbearia, estúdio e marcas premium à noite',
+    colors: { primary: '#cbb083', secondary: '#8a7a60', background: '#121110', foreground: '#f2ece1' },
+  },
+  {
+    id: 'atelie-espresso',
+    name: 'Espresso & Cobre',
+    group: 'atelie',
+    bestFor: 'Barbearia clássica, couro e madeira',
+    colors: { primary: '#c9976b', secondary: '#8b6b52', background: '#1b1410', foreground: '#f4eadf' },
+  },
+  {
+    id: 'atelie-brasa',
+    name: 'Carvão & Brasa',
+    group: 'atelie',
+    bestFor: 'Barbearia e tatuagem com uma cor só, bem quente',
+    colors: { primary: '#d2713c', secondary: '#6f655c', background: '#151413', foreground: '#f1ede7' },
+  },
+  {
+    id: 'atelie-meianoite',
+    name: 'Meia-noite & Latão',
+    group: 'atelie',
+    bestFor: 'Barbearia e clínica com ar de autoridade',
+    colors: { primary: '#c6a56c', secondary: '#63708a', background: '#0e1622', foreground: '#edeff2' },
+  },
+  {
+    id: 'atelie-garrafa',
+    name: 'Verde-garrafa & Ouro',
+    group: 'atelie',
+    bestFor: 'Spa noturno, barbearia e marcas de herança',
+    colors: { primary: '#c9af7c', secondary: '#5e7567', background: '#0f1e18', foreground: '#eeece3' },
+  },
+  {
+    id: 'atelie-chumbo',
+    name: 'Chumbo & Prata',
+    group: 'atelie',
+    bestFor: 'Barbearia moderna e tatuagem, sem cor nenhuma',
+    colors: { primary: '#d8d4cb', secondary: '#7f7c77', background: '#17181a', foreground: '#f1f0ec' },
+  },
+  {
+    id: 'atelie-bordo',
+    name: 'Bordô & Rosé',
+    group: 'atelie',
+    bestFor: 'Lash e nails com clima de boutique noturna',
+    colors: { primary: '#e0b2a8', secondary: '#84505a', background: '#220f14', foreground: '#f7ebe7' },
+  },
+  {
+    id: 'atelie-ameixa',
+    name: 'Ameixa & Lilás',
+    group: 'atelie',
+    bestFor: 'Estúdio feminino à noite, fora do óbvio',
+    colors: { primary: '#cdb2dc', secondary: '#6f5a7c', background: '#17111c', foreground: '#f1ecf4' },
+  },
   // ── Nude & neutras ────────────────────────────────────────────────────────
   {
     id: 'nude-vinho',
@@ -292,7 +424,7 @@ export function getPalette(id: string | null | undefined): SitePalette | undefin
 
 /** Agrupa as paletas para o editor mostrar em blocos com título. */
 export function palettesByGroup(): { group: PaletteGroupId; label: string; items: SitePalette[] }[] {
-  const order: PaletteGroupId[] = ['nude', 'quente', 'fria', 'escura', 'vibrante'];
+  const order: PaletteGroupId[] = ['atelie', 'nude', 'quente', 'fria', 'escura', 'vibrante'];
   return order.map(g => ({
     group: g,
     label: PALETTE_GROUP_LABEL[g],

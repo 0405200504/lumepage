@@ -266,8 +266,8 @@ export function QuickSetupModal({
                   >
                     {/* Barra de destaque de recomendado */}
                     {isRecommended && (
-                      <div className="bg-wine-700 text-white text-[9px] font-bold text-center py-1 tracking-wider uppercase">
-                        ✨ Mais indicado
+                      <div className="bg-wine-700 text-white text-[9px] font-bold py-1 tracking-wider uppercase flex items-center justify-center gap-1">
+                        <Sparkles className="h-2.5 w-2.5" aria-hidden /> Mais indicado
                       </div>
                     )}
 

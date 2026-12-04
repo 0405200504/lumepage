@@ -22,11 +22,12 @@ import {
   LayoutTemplate, List, Instagram, AlertTriangle,
 } from 'lucide-react';
 import type { SiteConfig, SitePageMode, SiteTheme } from '@/types/site';
-import { NICHE_LIST, type NicheId, buildNicheConfig } from '@/lib/site/presets';
-import { getLook, resolveLook, SITE_LOOKS, type ResolvedLook } from '@/lib/site/looks';
-import { LIMITS, cleanText } from '@/lib/site/config';
+import { NICHE_LIST, NICHE_PRESETS, type NicheId } from '@/lib/site/presets';
+import { applyPageEdits, buildQuickSite, emptyPageEdits } from '@/lib/site/quick-build';
+import { getLook, lookIdsForNiche, resolveLook, type ResolvedLook } from '@/lib/site/looks';
 import { LookPicker } from './LookPicker';
 import { EssentialsForm, type EssentialsValue } from './EssentialsForm';
+import { NicheIcon } from '@/components/ui/BeautyIcons';
 
 type Step = 1 | 2 | 3;
 
@@ -53,10 +54,6 @@ const STEP_TITLE: Record<Step, { title: string; sub: string }> = {
   1: { title: 'O que você faz?', sub: 'Com isso a gente já escreve os textos da página para você.' },
   2: { title: 'Que cara ela vai ter?', sub: 'Toque em um modelo. Cores, fontes e layout já vêm combinados.' },
   3: { title: 'Confira seus dados', sub: 'Já preenchemos com a sua conta. Ajuste o que quiser e publique.' },
-};
-
-const EMOJI: Record<NicheId, string> = {
-  nails: '💅', lashes_brows: '👁️', esthetics: '✨', hair: '💇‍♀️', massage_spa: '🌿', general: '💼',
 };
 
 function essentialsFrom(c: SiteConfig): EssentialsValue {
@@ -112,33 +109,20 @@ export function SimpleSetup({
   const activeTheme: SiteTheme = look?.theme || initialConfig.theme;
   const activeTemplateId = look?.template.id || initialTemplateId;
 
-  const build = (): { config: SiteConfig; templateId: string } => {
-    const templateId = activeTemplateId;
-    const cfg = buildNicheConfig(niche || 'general', templateId, {
-      name: essentials.professionalName || undefined,
-      brand_name: essentials.studioName || essentials.professionalName || undefined,
-      city: essentials.city || undefined,
-      address: essentials.address || undefined,
-      whatsapp: essentials.whatsapp || undefined,
-      instagram: essentials.instagram || undefined,
+  const build = () => {
+    const quick = buildQuickSite({
+      niche,
+      templateId: activeTemplateId,
+      look,
+      mode,
+      essentials,
       email: initialConfig.identity.email || undefined,
-      logo_url: initialConfig.identity.logoUrl || undefined,
-      profile_image_url: essentials.photoUrl || undefined,
+      logoUrl: initialConfig.identity.logoUrl || undefined,
     });
-    if (look) cfg.theme = { ...cfg.theme, ...look.theme };
-    const role = cleanText(essentials.role, LIMITS.short);
-    if (role) {
-      cfg.identity.role = role;
-      cfg.seo.title = `${cfg.identity.studioName || cfg.identity.professionalName} — ${role}`;
-    }
-    if (essentials.hours) cfg.content.location.hours = cleanText(essentials.hours, LIMITS.short);
-    cfg.links.mode = mode;
-    // Frase da página de links: profissão + cidade, sem a profissional escrever nada.
-    cfg.links.bio = cleanText(
-      [role, essentials.city ? `em ${essentials.city}` : ''].filter(Boolean).join(' ') + ' · Agende online',
-      LIMITS.bio,
-    );
-    return { config: cfg, templateId };
+    // Os depoimentos e os números que vêm com a área são EXEMPLO. Página de
+    // verdade não vai ao ar com eles: as duas partes nascem vazias e ela
+    // preenche com os dela na edição.
+    return { ...quick, config: applyPageEdits(quick.config, emptyPageEdits()) };
   };
 
   const finish = async (publish: boolean) => {
@@ -267,7 +251,9 @@ export function SimpleSetup({
                 niche === n.id ? 'border-wine-700 bg-accent-soft ring-2 ring-wine-700/15' : 'border-n-200 bg-white hover:border-n-300 hover:shadow-soft'
               }`}
             >
-              <span className="text-3xl" aria-hidden="true">{EMOJI[n.id]}</span>
+              <span className={`inline-flex h-11 w-11 items-center justify-center rounded-full ${niche === n.id ? 'bg-wine-700 text-white' : 'bg-wine-50 text-wine-700'}`}>
+                <NicheIcon niche={n.id} className="h-[22px] w-[22px]" />
+              </span>
               <span>
                 <span className="text-[14px] font-bold text-heading block">{n.name}</span>
                 <span className="text-[11px] text-n-500 block mt-0.5 leading-snug line-clamp-2">{n.description}</span>
@@ -306,13 +292,13 @@ export function SimpleSetup({
 
           <div className="space-y-2">
             <p className="text-[12px] text-n-600 text-center">
-              Os modelos marcados com <b>✨ Indicado para você</b> costumam cair bem para {preset?.name || 'a sua área'}.
+              Os modelos marcados com <b>Indicado para você</b> costumam cair bem para {preset?.name || 'a sua área'}.
               Dá para trocar depois, sem perder nada.
             </p>
             <LookPicker
               templateId={activeTemplateId}
               theme={activeTheme}
-              priorityIds={SITE_LOOKS.filter(l => niche && l.niches.includes(niche)).map(l => l.id)}
+              priorityIds={niche ? lookIdsForNiche(niche, NICHE_PRESETS[niche].recommendedLookId) : []}
               onSelect={r => { setLook(r); setLookPicked(true); }}
             />
           </div>

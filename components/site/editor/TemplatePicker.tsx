@@ -15,7 +15,7 @@
 
 import React from 'react';
 import { Check } from 'lucide-react';
-import { SITE_TEMPLATES, type SiteTemplateMeta } from '@/lib/site/templates';
+import { templatesForPicker, type SiteTemplateMeta } from '@/lib/site/templates';
 
 function Thumb({ meta }: { meta: SiteTemplateMeta }) {
   const p = meta.preview;
@@ -112,7 +112,7 @@ export function TemplatePicker({ selected, onSelect }: {
 }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-      {SITE_TEMPLATES.map(meta => {
+      {templatesForPicker().map(meta => {
         const active = meta.id === selected;
         return (
           <button

@@ -33,7 +33,7 @@ export function FontSampleStyles() {
 
 // ── Paletas ─────────────────────────────────────────────────────────────────
 
-function PaletteCard({ palette, active, onSelect }: {
+export function PaletteCard({ palette, active, onSelect }: {
   palette: SitePalette; active: boolean; onSelect: () => void;
 }) {
   const c = palette.colors;
@@ -105,8 +105,14 @@ export function PalettePicker({ theme, onSelect }: {
 
 // ── Fontes ──────────────────────────────────────────────────────────────────
 
-function FontCard({ pair, active, onSelect }: {
+export function FontCard({
+  pair, active, onSelect,
+  sampleTitle = 'Beleza',
+  sampleText = 'Atendimento com hora marcada e resultado impecável.',
+}: {
   pair: SiteFontPair; active: boolean; onSelect: () => void;
+  /** Amostra do título/texto — quem não é salão (barbearia…) vê o próprio nome. */
+  sampleTitle?: string; sampleText?: string;
 }) {
   return (
     <button
@@ -123,17 +129,18 @@ function FontCard({ pair, active, onSelect }: {
           fontFamily: pair.titleStack,
           fontWeight: pair.titleWeight,
           letterSpacing: pair.titleTracking,
-          fontSize: 26,
+          fontSize: Math.round(26 * (pair.titleScale ?? 1)),
           lineHeight: 1.1,
+          textTransform: pair.titleUppercase ? 'uppercase' : undefined,
         }}
       >
-        Beleza
+        {sampleTitle}
       </p>
       <p
         className="text-n-600 mt-1"
         style={{ fontFamily: pair.bodyStack, fontSize: 11.5, lineHeight: 1.5 }}
       >
-        Atendimento com hora marcada e resultado impecável.
+        {sampleText}
       </p>
       <div className="mt-2.5 pt-2.5 border-t border-n-100">
         <span className="text-[12px] font-bold text-heading block">{pair.name}</span>

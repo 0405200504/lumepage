@@ -1,5 +1,5 @@
 /**
- * Boas-vindas da conta (/bem-vinda).
+ * Dados básicos da conta (primeira etapa de /comecar).
  *
  * Quem se cadastra pelo formulário informa nome, negócio e WhatsApp de uma vez.
  * Quem entra com o Google não passa por nada disso: a conta nasce com o nome do
@@ -7,7 +7,7 @@
  * a agenda pública não serve para nada (nem confirmação, nem lembrete).
  *
  * `onboarding_completed_at` (migração v38) marca quem já completou. Enquanto for
- * NULL, o painel manda a pessoa para /bem-vinda.
+ * NULL, o painel manda a pessoa para a configuração guiada (/comecar).
  */
 
 import { Professional } from '@/types/database';
@@ -26,7 +26,7 @@ export function slugify(nome: string): string {
 
 /**
  * Primeiro endereço público livre a partir do nome ("maria", "maria-2"…).
- * Só um chute inicial — a pessoa troca na tela de boas-vindas.
+ * Só um chute inicial — a pessoa troca no fim da configuração guiada.
  */
 export async function slugLivre(nome: string, professionalId: string): Promise<string> {
   const base = slugify(nome) || 'lume';
