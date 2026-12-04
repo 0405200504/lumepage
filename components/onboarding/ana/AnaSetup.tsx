@@ -97,18 +97,24 @@ export function AnaSetup({
             ))}
           </div>
           <div className="mt-2 flex items-center justify-between gap-3">
-            <p className="text-caption text-n-500" aria-live="polite">
+            <p className="min-w-0 truncate text-caption text-n-500" aria-live="polite">
               {phase === 'pronto'
                 ? <span className="font-semibold text-heading">Tudo pronto</span>
-                : <>Etapa {phaseIndex + 1} de {phases.length} · <span className="font-semibold text-heading">{ANA_PHASE_LABEL[phase]}</span></>}
+                : <>
+                    {/* No celular, com o detalhe ("parte 2 de 8"), o "Etapa X de Y"
+                        sai para caber numa linha só — a barra já mostra a etapa. */}
+                    <span className={brain.phaseNote ? 'hidden sm:inline' : undefined}>Etapa {phaseIndex + 1} de {phases.length} · </span>
+                    <span className="font-semibold text-heading">{ANA_PHASE_LABEL[phase]}</span>
+                    {brain.phaseNote && <span className="tabular-nums"> · {brain.phaseNote}</span>}
+                  </>}
             </p>
             {hasPreview && (
               <button
                 type="button"
                 onClick={() => setPreviewOpen(true)}
-                className="lg:hidden -my-1 inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-caption font-semibold text-wine-700 bg-wine-50 hover:bg-wine-100 transition-ui"
+                className="lg:hidden -my-1 inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-caption font-semibold text-wine-700 bg-wine-50 hover:bg-wine-100 transition-ui"
               >
-                <Eye className="h-3.5 w-3.5" aria-hidden /> {preview.site ? 'Ver sua página' : 'Ver como fica'}
+                <Eye className="h-3.5 w-3.5" aria-hidden /> {preview.site ? 'Ver página' : 'Ver como fica'}
               </button>
             )}
           </div>
@@ -125,6 +131,7 @@ export function AnaSetup({
                   firstOfAna={m.from === 'ana' && messages[i - 1]?.from !== 'ana'}
                   onConfirm={() => brain.confirm(m.id)}
                   onChange={() => { brain.change(m.id); textareaRef.current?.focus({ preventScroll: true }); }}
+                  onPick={(v) => brain.pick(m.id, v)}
                   onPhotos={brain.sendPhotos}
                   onPreview={() => setPreviewOpen(true)}
                   onFinish={onFinish}
@@ -255,12 +262,13 @@ function PreviewPane({ brain, brandName, primaryColor, compact = false }: {
 }
 
 function MessageView({
-  m, firstOfAna, onConfirm, onChange, onPhotos, onPreview, onFinish,
+  m, firstOfAna, onConfirm, onChange, onPick, onPhotos, onPreview, onFinish,
 }: {
   m: AnaMessage;
   firstOfAna: boolean;
   onConfirm: () => void;
   onChange: () => void;
+  onPick: (value: string) => void;
   onPhotos: (files: File[]) => void;
   onPreview: () => void;
   onFinish: () => void;
@@ -303,6 +311,7 @@ function MessageView({
             status={m.status}
             onConfirm={onConfirm}
             onChange={onChange}
+            onPick={onPick}
             onPhotos={onPhotos}
             onPreview={onPreview}
             onFinish={onFinish}

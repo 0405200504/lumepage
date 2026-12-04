@@ -2,10 +2,15 @@
 
 import React, { useRef, useState } from 'react';
 import {
-  AtSign, CalendarClock, Check, CircleCheck, Copy, ExternalLink, Eye, Globe, ImagePlus, Loader2,
-  MapPin, Scissors, Smartphone, LayoutTemplate,
+  CalendarClock, Check, CircleCheck, CircleHelp, Copy, ExternalLink, Eye, Globe, ImagePlus, Loader2,
+  Palette, Quote, Scissors, Smartphone, LayoutTemplate, ListChecks, Type,
 } from 'lucide-react';
 import { brl } from '@/lib/onboarding/money';
+import { getLook, resolveLook } from '@/lib/site/looks';
+import { getPalette } from '@/lib/site/palettes';
+import { getFontPair } from '@/lib/site/fonts';
+import { LookThumb } from '@/components/site/editor/LookPicker';
+import { FontCard, FontSampleStyles, PaletteCard } from '@/components/site/editor/StylePickers';
 import { WEEK_ORDER, WEEKDAY_LONG, shortTime, type WeekHours } from '@/lib/onboarding/hours';
 import { HowToList } from '../setup/parts';
 import type { AnaCard, AnaCardStatus } from './types';
@@ -73,7 +78,7 @@ function Shell({
       <div className="flex items-center gap-2 px-4 pt-4 text-caption font-semibold text-n-500">
         <span className="text-wine-700" aria-hidden>{icon}</span>
         {title}
-        {replaced && <span className="ml-auto font-medium text-n-400">Corrigido logo abaixo</span>}
+        {replaced && <span className="ml-auto font-medium text-n-400">Atualizado logo abaixo</span>}
       </div>
       <div className="px-4 pt-2 pb-4">{children}</div>
       {footer && !replaced && <div className="border-t border-line px-4 py-3">{footer}</div>}
@@ -83,13 +88,14 @@ function Shell({
 
 /** Rodapé de conferência: "Pode salvar" grande + "Mudar algo" ao lado. */
 function ConfirmFooter({
-  status, confirmLabel, savedLabel, onConfirm, onChange,
+  status, confirmLabel, savedLabel, onConfirm, onChange, changeLabel = 'Mudar algo',
 }: {
   status: AnaCardStatus;
   confirmLabel: string;
   savedLabel: string;
   onConfirm: () => void;
   onChange: () => void;
+  changeLabel?: string;
 }) {
   if (status === 'saved') {
     return (
@@ -119,7 +125,7 @@ function ConfirmFooter({
         onClick={onChange}
         className="tap h-12 px-5 rounded-full text-body-sm font-semibold text-heading ring-1 ring-inset ring-line-strong/70 hover:bg-n-25 transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
       >
-        Mudar algo
+        {changeLabel}
       </button>
     </div>
   );
@@ -128,12 +134,14 @@ function ConfirmFooter({
 // ── Cartões ──────────────────────────────────────────────────────────────────
 
 export function AnaCardView({
-  card, status, onConfirm, onChange, onPhotos, onPreview, onFinish,
+  card, status, onConfirm, onChange, onPick, onPhotos, onPreview, onFinish,
 }: {
   card: AnaCard;
   status: AnaCardStatus;
   onConfirm: () => void;
   onChange: () => void;
+  /** Toque numa opção (modelo, cor, letra). */
+  onPick: (value: string) => void;
   onPhotos: (files: File[]) => void;
   /** Abre a prévia da página (no celular, onde ela não fica ao lado). */
   onPreview: () => void;
@@ -185,9 +193,103 @@ export function AnaCardView({
     case 'photos':
       return <PhotosCard min={card.min} max={card.max} status={status} onPhotos={onPhotos} />;
 
+    case 'looks':
+      return <LooksCard card={card} status={status} onPick={onPick} onConfirm={onConfirm} onChange={onChange} />;
+
+    case 'style':
+      return <StyleCard card={card} status={status} onPick={onPick} onConfirm={onConfirm} onChange={onChange} />;
+
+    case 'texts':
+      return (
+        <Shell icon={<Type className="h-4 w-4" />} title="Textos da página" status={status}
+          footer={<ConfirmFooter status={status} confirmLabel="Pode usar" savedLabel="Textos na página" onConfirm={onConfirm} onChange={onChange} />}
+        >
+          <dl className="space-y-3">
+            <div>
+              <dt className="text-caption font-semibold text-n-500">Frase da capa</dt>
+              <dd className="text-body font-semibold text-heading">{card.headline}</dd>
+              <dd className="text-body-sm text-n-600">{card.subheadline}</dd>
+            </div>
+            <div>
+              <dt className="text-caption font-semibold text-n-500">Sobre você</dt>
+              <dd className="text-body-sm text-n-700 whitespace-pre-line">{card.about}</dd>
+            </div>
+          </dl>
+        </Shell>
+      );
+
+    case 'service-texts':
+      return (
+        <Shell icon={<Scissors className="h-4 w-4" />} title="Explicação de cada serviço" status={status}
+          footer={<ConfirmFooter status={status} confirmLabel="Pode usar" savedLabel="Explicações na página" onConfirm={onConfirm} onChange={onChange} />}
+        >
+          <ul className="divide-y divide-line">
+            {card.items.map((s) => (
+              <li key={s.name} className="py-2.5">
+                <div className="flex items-baseline gap-3">
+                  <span className="min-w-0 flex-1 text-body font-semibold text-heading">{s.name}</span>
+                  <span className="shrink-0 text-body-sm font-semibold text-heading tabular-nums">{brl(s.priceCents)}</span>
+                </div>
+                <p className="mt-0.5 text-body-sm text-n-600 leading-relaxed">{s.description}</p>
+                <p className="mt-0.5 text-caption text-n-400">{durationLabel(s.durationMinutes)}</p>
+              </li>
+            ))}
+          </ul>
+        </Shell>
+      );
+
+    case 'testimonials':
+      return (
+        <Shell icon={<Quote className="h-4 w-4" />} title="Depoimentos de clientes" status={status}
+          footer={card.items.length ? (
+            <ConfirmFooter status={status} confirmLabel="Pode colocar" savedLabel="Depoimentos na página" onConfirm={onConfirm} onChange={onChange} />
+          ) : undefined}
+        >
+          {card.items.length === 0 ? (
+            <p className="text-body-sm text-n-600">
+              Print da conversa no WhatsApp ou de um comentário no Instagram. Eu leio e coloco só o primeiro nome do cliente.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {card.items.map((t, i) => (
+                <li key={i} className="rounded-xl bg-n-50 px-3.5 py-3">
+                  <p className="text-body-sm text-heading leading-relaxed">“{t.text}”</p>
+                  <p className="mt-1 text-caption font-semibold text-n-500">
+                    {t.name}{t.fromPrint ? <span className="font-normal text-n-400"> · lido do print</span> : null}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {status === 'pending' && (
+            <FilePick
+              label={card.items.length ? 'Mandar outro print' : 'Mandar print'}
+              primary={!card.items.length}
+              onFiles={onPhotos}
+            />
+          )}
+        </Shell>
+      );
+
+    case 'faq':
+      return (
+        <Shell icon={<CircleHelp className="h-4 w-4" />} title="Dúvidas dos clientes" status={status}
+          footer={<ConfirmFooter status={status} confirmLabel="Pode usar" savedLabel="Dúvidas na página" onConfirm={onConfirm} onChange={onChange} />}
+        >
+          <dl className="space-y-2.5">
+            {card.items.map((f) => (
+              <div key={f.question}>
+                <dt className="text-body-sm font-semibold text-heading">{f.question}</dt>
+                <dd className="text-body-sm text-n-600">{f.answer}</dd>
+              </div>
+            ))}
+          </dl>
+        </Shell>
+      );
+
     case 'page':
       return (
-        <Shell icon={<LayoutTemplate className="h-4 w-4" />} title="Sua página" status={status}
+        <Shell icon={<ListChecks className="h-4 w-4" />} title="Sua página, antes de publicar" status={status}
           footer={<ConfirmFooter status={status} confirmLabel="Pode publicar" savedLabel="Página publicada" onConfirm={onConfirm} onChange={onChange} />}
         >
           <div className="flex items-center gap-3 rounded-xl p-3" style={{ background: card.swatch.background, color: card.swatch.foreground }}>
@@ -197,24 +299,16 @@ export function AnaCardView({
               <span className="block text-body font-bold truncate">{card.lookName}</span>
             </span>
           </div>
-          <dl className="mt-3 space-y-3">
-            <div>
-              <dt className="text-caption font-semibold text-n-500">Frase da capa</dt>
-              <dd className="text-body font-semibold text-heading">{card.headline}</dd>
-              <dd className="text-body-sm text-n-600">{card.subheadline}</dd>
-            </div>
-            <div>
-              <dt className="text-caption font-semibold text-n-500">Sobre você</dt>
-              <dd className="text-body-sm text-n-700 line-clamp-3">{card.about}</dd>
-            </div>
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-body-sm text-n-700">
-              {card.instagram && <span className="inline-flex items-center gap-1.5"><AtSign className="h-4 w-4 text-n-400" aria-hidden />{card.instagram.replace(/^@/, '')}</span>}
-              {card.address && <span className="inline-flex items-center gap-1.5"><MapPin className="h-4 w-4 text-n-400" aria-hidden />{card.address}</span>}
-              <span className="inline-flex items-center gap-1.5"><ImagePlus className="h-4 w-4 text-n-400" aria-hidden />
-                {card.photoCount ? `${card.photoCount} fotos na galeria` : 'Sem fotos por enquanto'}
-              </span>
-            </div>
-          </dl>
+          <ul className="mt-3 space-y-1.5">
+            {card.checks.map((c) => (
+              <li key={c.label} className="flex items-start gap-2.5 text-body-sm">
+                <span className={`mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${c.ok ? 'bg-success/15 text-success' : 'bg-n-100 text-n-400'}`} aria-hidden>
+                  {c.ok ? <Check className="h-3.5 w-3.5" /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+                </span>
+                <span className={c.ok ? 'text-heading' : 'text-n-500'}>{c.label}</span>
+              </li>
+            ))}
+          </ul>
           <button
             type="button"
             onClick={onPreview}
@@ -285,43 +379,141 @@ export function AnaCardView({
 }
 
 function PhotosCard({ min, max, status, onPhotos }: { min: number; max: number; status: AnaCardStatus; onPhotos: (files: File[]) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const answered = status === 'saved';
   return (
     <Shell icon={<ImagePlus className="h-4 w-4" />} title="Fotos do seu trabalho" status={status}>
       <p className="text-body-sm text-n-600">
         De {min} a {max} fotos. Pode mandar direto da galeria: eu deixo leves antes de subir.
       </p>
-      {answered ? (
+      {status === 'saved' ? (
         <p className="mt-3 flex items-center gap-1.5 text-body-sm font-semibold text-success">
           <CircleCheck className="h-[18px] w-[18px]" aria-hidden /> Fotos recebidas
         </p>
       ) : status === 'info' ? (
         <p className="mt-3 text-body-sm font-semibold text-n-500">Fica para depois.</p>
       ) : (
-        <>
-          <button
-            type="button"
-            onClick={() => input.current?.click()}
-            className="tap mt-3 w-full h-12 inline-flex items-center justify-center gap-2 rounded-full bg-wine-700 text-white text-body-sm font-bold shadow-[var(--shadow-wine)] hover:bg-wine-800 transition-ui"
-          >
-            <ImagePlus className="h-[18px] w-[18px]" aria-hidden /> Escolher fotos
-          </button>
-          <input
-            ref={input}
-            type="file"
-            accept="image/*"
-            multiple
-            className="sr-only"
-            tabIndex={-1}
-            onChange={(e) => {
-              const files = Array.from(e.target.files ?? []).slice(0, max);
-              e.target.value = '';
-              if (files.length) onPhotos(files);
-            }}
-          />
-        </>
+        <FilePick label="Escolher fotos" primary multiple max={max} onFiles={onPhotos} />
       )}
+    </Shell>
+  );
+}
+
+/** Botão grande que abre a galeria do aparelho. */
+function FilePick({ label, primary = false, multiple = false, max = 9, onFiles }: {
+  label: string; primary?: boolean; multiple?: boolean; max?: number; onFiles: (files: File[]) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => input.current?.click()}
+        className={`tap mt-3 w-full h-12 inline-flex items-center justify-center gap-2 rounded-full text-body-sm font-bold transition-ui ${
+          primary
+            ? 'bg-wine-700 text-white shadow-[var(--shadow-wine)] hover:bg-wine-800'
+            : 'text-heading ring-1 ring-inset ring-line-strong/70 hover:bg-n-25'
+        }`}
+      >
+        <ImagePlus className="h-[18px] w-[18px]" aria-hidden /> {label}
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        multiple={multiple}
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []).slice(0, max);
+          e.target.value = '';
+          if (files.length) onFiles(files);
+        }}
+      />
+    </>
+  );
+}
+
+const LAYOUT_LABEL: Record<string, string> = {
+  split: 'Foto ao lado do texto',
+  centered: 'Tudo centralizado',
+  stacked: 'Foto grande em cima',
+  cards: 'Em blocos organizados',
+  editorial: 'Títulos grandes, estilo revista',
+};
+
+function LooksCard({ card, status, onPick, onConfirm, onChange }: {
+  card: Extract<AnaCard, { kind: 'looks' }>; status: AnaCardStatus;
+  onPick: (v: string) => void; onConfirm: () => void; onChange: () => void;
+}) {
+  const open = status === 'pending';
+  const chosen = getLook(card.selectedId);
+  // Depois de escolhido, o cartão encolhe para o modelo que ficou.
+  const options = open ? card.options : card.options.filter((o) => o.id === card.selectedId);
+  return (
+    <Shell icon={<LayoutTemplate className="h-4 w-4" />} title="Escolha o modelo da página" status={status}
+      footer={<ConfirmFooter status={status} confirmLabel="Gostei desse" changeLabel="Ver outros" savedLabel={`Modelo escolhido: ${chosen?.name ?? ''}`} onConfirm={onConfirm} onChange={onChange} />}
+    >
+      <FontSampleStyles />
+      <div className="grid grid-cols-2 gap-2.5" role="radiogroup" aria-label="Modelos">
+        {options.map((o) => {
+          const look = getLook(o.id);
+          if (!look) return null;
+          const on = o.id === card.selectedId;
+          return (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              disabled={!open}
+              onClick={() => onPick(o.id)}
+              className={`tap relative text-left rounded-2xl overflow-hidden bg-surface transition-ui disabled:cursor-default ${on ? 'ring-2 ring-wine-700 shadow-[var(--shadow-sm)]' : 'ring-1 ring-line hover:ring-line-strong'}`}
+            >
+              <LookThumb resolved={resolveLook(look)} />
+              <span className="block px-2.5 py-2">
+                <span className="block text-body-sm font-bold text-heading truncate">{look.name}</span>
+                <span className="block text-caption text-n-500 leading-snug">{o.layoutLabel || LAYOUT_LABEL[resolveLook(look).template.preview.layout]}</span>
+              </span>
+              {on && open && (
+                <span className="absolute top-2 right-2 h-6 w-6 rounded-full bg-wine-700 text-white grid place-items-center" aria-hidden>
+                  <Check className="h-3.5 w-3.5" />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {open && <p className="mt-2.5 text-caption text-n-500">Toque num modelo para ver como fica. Seus textos e fotos vão junto.</p>}
+    </Shell>
+  );
+}
+
+function StyleCard({ card, status, onPick, onConfirm, onChange }: {
+  card: Extract<AnaCard, { kind: 'style' }>; status: AnaCardStatus;
+  onPick: (v: string) => void; onConfirm: () => void; onChange: () => void;
+}) {
+  const open = status === 'pending';
+  const palettes = (open ? card.paletteIds : [card.paletteId]).map((id) => getPalette(id)).filter(Boolean);
+  const fonts = (open ? card.fontIds : [card.fontId]).map((id) => getFontPair(id));
+  return (
+    <Shell icon={<Palette className="h-4 w-4" />} title="Cores e letras" status={status}
+      footer={<ConfirmFooter status={status} confirmLabel="Ficou bom" changeLabel="Outras cores" savedLabel="Cores e letras escolhidas" onConfirm={onConfirm} onChange={onChange} />}
+    >
+      <FontSampleStyles />
+      <div className={open ? '' : 'pointer-events-none'}>
+        <p className="text-caption font-semibold text-n-500 mb-2">Cores {open && <span className="font-normal text-n-400">· a primeira é a do modelo</span>}</p>
+        <div className="grid grid-cols-2 gap-2">
+          {palettes.map((p) => (
+            <PaletteCard key={p!.id} palette={p!} active={p!.id === card.paletteId} onSelect={() => onPick(`palette:${p!.id}`)} />
+          ))}
+        </div>
+        <p className="text-caption font-semibold text-n-500 mt-4 mb-2">Letras</p>
+        <div className="grid grid-cols-1 gap-2">
+          {fonts.map((f) => (
+            <FontCard key={f.id} pair={f} active={f.id === card.fontId} onSelect={() => onPick(`font:${f.id}`)}
+              sampleTitle={card.sample?.title} sampleText={card.sample?.text} />
+          ))}
+        </div>
+      </div>
     </Shell>
   );
 }

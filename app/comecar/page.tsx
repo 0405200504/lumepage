@@ -102,6 +102,8 @@ export default async function ComecarPage({
         logoUrl: prof.logo_url || '',
       }}
       single={single}
+      // "Montar com a Ana": precisa da IA configurada e de conta que grava.
+      ana={!!process.env.OPENAI_API_KEY && !isDemo(professionalId)}
     />
   );
 }

@@ -38,6 +38,8 @@ import { StepPageLinks } from './StepPageLinks';
 import { StepPageStyle } from './StepPageStyle';
 import { StepPageReview } from './StepPageReview';
 import { StepDone } from './StepDone';
+import { AnaLive } from '../ana/AnaLive';
+import { hasAnaProgress, type AnaEngineInput } from '../ana/engine';
 
 export type StepId =
   | 'inicio' | 'dados' | 'area' | 'servicos' | 'horarios'
@@ -103,6 +105,11 @@ export interface SetupWizardProps {
    * (components/onboarding/ana). Ausente = só o caminho das telas.
    */
   renderAna?: (host: AnaHost) => React.ReactNode;
+  /**
+   * Liga o "Montar com a Ana" de verdade (IA + as ações de gravar de sempre).
+   * Quem decide é o servidor: precisa da chave da IA e de conta que grava.
+   */
+  ana?: boolean;
 }
 
 /** O que a conversa com a Ana recebe da configuração guiada. */
@@ -144,11 +151,16 @@ const GROUP_OF: Partial<Record<StepId, string>> = {
   whatsapp: 'WhatsApp',
 };
 
+/** Onde a conversa com a Ana é desenhada (quem desenha é `render`). */
+function AnaSlot({ render, onExit, onSkip, onFinish }: AnaHost & { render: (host: AnaHost) => React.ReactNode }) {
+  return <>{render({ onExit, onSkip, onFinish })}</>;
+}
+
 export function SetupWizard(props: SetupWizardProps) {
   const {
     professionalId, baseUrl, needsProfile, rules, whatsappConnected, isDemo, single, primaryColor, existingSiteStatus, seed,
-    renderAna,
   } = props;
+  const anaOn = !!props.renderAna || !!props.ana;
   const router = useRouter();
   const { success } = useToast();
   const storageKey = setupStorageKey(professionalId);
@@ -253,8 +265,13 @@ export function SetupWizard(props: SetupWizardProps) {
     } else {
       history.replaceState({ setupStep: flow[0] }, '');
     }
+    // Conversa com a Ana começada neste aparelho: reabre direto nela.
+    if (anaOn && !props.renderAna && !single && !needsProfile && hasAnaProgress(professionalId)) {
+      history.pushState({ setupStep: 'inicio', setupAna: true }, '');
+      setWithAna(true);
+    }
     setReady(true);
-  }, [flow, needsProfile, single, storageKey, whatsappConnected, existingSiteStatus]);
+  }, [flow, needsProfile, single, storageKey, whatsappConnected, existingSiteStatus, anaOn, props.renderAna, professionalId]);
 
   // Tudo o que ela fez na página fica no aparelho até publicar: fechar o app
   // no meio não perde foto nem texto.
@@ -491,15 +508,35 @@ export function SetupWizard(props: SetupWizardProps) {
     goTo(flow[index - 1], { replace: true });
   };
 
+  // ── Montar com a Ana: o que a conversa recebe da conta ─────────────────────
+  const anaInput: AnaEngineInput = useMemo(() => ({
+    professionalId,
+    name: props.name,
+    brandName: props.brandName,
+    whatsapp: props.whatsapp,
+    slug,
+    baseUrl,
+    services: props.services,
+    rules,
+    existingSiteStatus,
+    whatsappConnected,
+    seed,
+  }), [professionalId, props.name, props.brandName, props.whatsapp, slug, baseUrl, props.services, rules, existingSiteStatus, whatsappConnected, seed]);
+  const renderAna = props.renderAna
+    ?? (props.ana ? (host: AnaHost) => <AnaLive input={anaInput} host={host} primaryColor={primaryColor} /> : undefined);
+
   if (!ready) return <div className="min-h-dvh bg-bg" />;
 
   // ── Montar com a Ana ──────────────────────────────────────────────────────
   if (withAna && renderAna) {
-    return <>{renderAna({
-      onExit: () => history.back(),
-      onSkip: skipAll,
-      onFinish: () => { conclude(); toPanel(); },
-    })}</>;
+    return (
+      <AnaSlot
+        render={renderAna}
+        onExit={() => history.back()}
+        onSkip={skipAll}
+        onFinish={() => { conclude(); toPanel(); }}
+      />
+    );
   }
 
   // ── Telas cheias ──────────────────────────────────────────────────────────
