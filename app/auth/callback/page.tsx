@@ -71,7 +71,7 @@ export default function AuthCallbackPage() {
         if (res.role === 'super_admin') router.replace('/admin');
         else if (res.needsOnboarding) {
           setMessage('Conta criada! Vamos configurar…');
-          router.replace('/bem-vinda');
+          router.replace('/comecar');
         } else {
           router.replace('/dashboard');
         }

@@ -72,7 +72,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
   nails: {
     id: 'nails',
     name: 'Unhas & Nail Designer',
-    badge: '💅 Alongamento & Blindagem',
+    badge: 'Alongamento & Blindagem',
     description: 'Alongamento em fibra/gel, blindagem diamante, nail art autoral e cuidados com unhas naturais.',
     recommendedTemplateId: 'editorial-nude',
     recommendedLookId: 'nude-editorial',
@@ -143,7 +143,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
   lashes_brows: {
     id: 'lashes_brows',
     name: 'Cílios & Sobrancelhas',
-    badge: '👁️ Olhar Marcante',
+    badge: 'Olhar Marcante',
     description: 'Extensão de cílios (fio a fio, volume brasileiro/russo), lash lifting, design personalizado e brow lamination.',
     recommendedTemplateId: 'gold-premium',
     recommendedLookId: 'ouro-discreto',
@@ -209,7 +209,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
   esthetics: {
     id: 'esthetics',
     name: 'Estética & Skincare',
-    badge: '✨ Pele Radiante & Corpo',
+    badge: 'Pele Radiante & Corpo',
     description: 'Limpeza de pele profunda, peelings químicos, hidratação avançada, drenagem linfática e protocolos faciais/corporais.',
     recommendedTemplateId: 'clinic-sage',
     recommendedLookId: 'clinica-sage',
@@ -275,7 +275,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
   hair: {
     id: 'hair',
     name: 'Cabelo & Penteados',
-    badge: '💇‍♀️ Cor, Corte & Tratamento',
+    badge: 'Cor, Corte & Tratamento',
     description: 'Cortes autorais, mechas, coloração, cronograma capilar, terapia capilar e penteados para eventos.',
     recommendedTemplateId: 'editorial-bronze',
     recommendedLookId: 'bronze-editorial',
@@ -336,7 +336,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
   massage_spa: {
     id: 'massage_spa',
     name: 'Massoterapia & Spa',
-    badge: '💆‍♀️ Relaxamento & Bem-Estar',
+    badge: 'Relaxamento & Bem-Estar',
     description: 'Massagem relaxante, liberação miofascial, drenagem linfática método Renata França, ventosaterapia e spa dos pés.',
     recommendedTemplateId: 'terracota',
     recommendedLookId: 'spa-terracota',
@@ -397,7 +397,7 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
   general: {
     id: 'general',
     name: 'Beleza & Autocuidado Geral',
-    badge: '🌸 Atendimento Exclusivo',
+    badge: 'Atendimento Exclusivo',
     description: 'Para maquiadoras, micropigmentadoras, depiladoras, podólogas e profissionais multidisciplinares.',
     recommendedTemplateId: 'rose-champagne',
     recommendedLookId: 'rose-classico',

@@ -152,11 +152,17 @@ export async function getQRCodeAction() {
  *
  * `renovar`: a tela já tem um código e só pede o próximo.
  */
-export async function connectWhatsAppAction(opts: { renovar?: boolean } = {}) {
+export async function connectWhatsAppAction(opts: { renovar?: boolean; phone?: string } = {}) {
   try {
+    // Código de pareamento: só o número com DDI 55 (12 ou 13 dígitos).
+    const phone = opts?.phone ? normalizeWhatsapp(opts.phone) : '';
+    if (opts?.phone && (phone.length < 12 || phone.length > 13)) {
+      return { success: false as const, error: 'Digite o número do WhatsApp com DDD.' };
+    }
+
     const professionalId = await getProfessionalId();
     if (!professionalId) return { success: false as const, error: 'Sessão inválida. Faça login novamente.' };
-    return await conectarWhatsApp(professionalId, { renovar: opts?.renovar === true });
+    return await conectarWhatsApp(professionalId, { renovar: opts.renovar === true, phone: phone || undefined });
   } catch (e: unknown) {
     return { success: false as const, error: e instanceof Error ? e.message : 'Erro ao conectar o WhatsApp.' };
   }

@@ -17,7 +17,7 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { Check, Search } from 'lucide-react';
+import { Check, Search, Sparkles } from 'lucide-react';
 import type { SiteTheme } from '@/types/site';
 import {
   resolvedLooks, matchLook, lookSwatch, LOOK_VIBE_LABEL,
@@ -148,7 +148,7 @@ function LookThumb({ resolved }: { resolved: ResolvedLook }) {
 const VIBES: LookVibe[] = ['elegante', 'clean', 'acolhedor', 'doce', 'ousado', 'escuro'];
 
 export function LookPicker({
-  templateId, theme, onSelect, priorityIds, compact,
+  templateId, theme, onSelect, priorityIds, compact, limit,
 }: {
   templateId: string;
   theme: SiteTheme;
@@ -157,8 +157,13 @@ export function LookPicker({
   /** Ids que sobem para o topo (ex.: os do nicho escolhido no assistente). */
   priorityIds?: string[];
   compact?: boolean;
+  /** Começa mostrando só os N primeiros (os indicados sobem antes) e um botão
+   *  para ver o catálogo inteiro — para quem está começando, 36 de uma vez
+   *  é um muro. Sem `limit`, mostra tudo com o filtro de estilo. */
+  limit?: number;
 }) {
   const [vibe, setVibe] = useState<LookVibe | 'all'>('all');
+  const [expanded, setExpanded] = useState(!limit);
   const current = matchLook(templateId, theme);
 
   const list = useMemo(() => {
@@ -168,11 +173,12 @@ export function LookPicker({
     const score = (r: ResolvedLook) => (priorityIds.includes(r.look.id) ? 0 : 1);
     return [...filtered].sort((a, b) => score(a) - score(b));
   }, [vibe, priorityIds]);
+  const shown = expanded || !limit ? list : list.slice(0, limit);
 
   return (
     <div className="space-y-3">
       {/* Filtro por clima — a profissional pensa em sensação, não em categoria */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className={`flex flex-wrap items-center gap-1.5 ${expanded ? '' : 'hidden'}`}>
         <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.12em] text-n-400 pr-1">
           <Search className="h-3 w-3" /> Estilo
         </span>
@@ -196,7 +202,7 @@ export function LookPicker({
       </div>
 
       <div className={`grid gap-3 ${compact ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>
-        {list.map(resolved => {
+        {shown.map(resolved => {
           const { look, palette, font } = resolved;
           const active = current?.id === look.id;
           const recommended = priorityIds?.includes(look.id);
@@ -215,8 +221,8 @@ export function LookPicker({
               <div className="relative">
                 <LookThumb resolved={resolved} />
                 {recommended && !active && (
-                  <span className="absolute top-2 left-2 text-[9px] font-bold uppercase tracking-wider bg-white/95 text-wine-800 border border-wine-200 px-2 py-0.5 rounded-full">
-                    ✨ Indicado para você
+                  <span className="absolute top-2 left-2 inline-flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider bg-white/95 text-wine-800 border border-wine-200 px-2 py-0.5 rounded-full">
+                    <Sparkles className="h-2.5 w-2.5" aria-hidden /> Indicado para você
                   </span>
                 )}
                 {active && (
@@ -255,6 +261,16 @@ export function LookPicker({
           );
         })}
       </div>
+
+      {!expanded && list.length > shown.length && (
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          className="w-full h-12 rounded-full border border-n-200 bg-white text-[13px] font-bold text-heading hover:border-n-300 transition-colors cursor-pointer"
+        >
+          Ver todos os {list.length} modelos
+        </button>
+      )}
 
       {list.length === 0 && (
         <p className="text-[12px] text-n-500 text-center py-6">

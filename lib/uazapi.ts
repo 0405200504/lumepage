@@ -219,13 +219,16 @@ export interface UazapiQrResult {
  */
 export async function getUazapiQRCode(
   baseUrl: string,
-  token: string
+  token: string,
+  /** Com o número (DDI+DDD+número), a uazapi devolve um código de pareamento
+   *  em vez do QR — é o caminho de quem só tem o celular na mão. */
+  phone?: string,
 ): Promise<UazapiQrResult> {
   try {
     const res = await fetch(`${baseUrl}/instance/connect`, {
       method: 'POST',
       headers: { token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify(phone ? { phone } : {}),
       signal: AbortSignal.timeout(15000),
     });
     const text = await res.text();
@@ -252,6 +255,8 @@ export async function getUazapiQRCode(
     const qrcode = pickQr(data.qrcode, instance?.qrcode);
     const paircode = pickPaircode(data.paircode, instance?.paircode);
 
+    // Pediu por número: o código vem primeiro (a resposta pode trazer os dois).
+    if (phone && paircode) return { success: true, paircode, debug: text.slice(0, 200) };
     if (qrcode) return { success: true, qrcode, debug: text.slice(0, 200) };
     if (paircode) return { success: true, paircode, debug: text.slice(0, 200) };
 

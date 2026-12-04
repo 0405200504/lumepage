@@ -62,11 +62,15 @@ export function PreviewFrame({
   fontsHref,
   canvaMode = true,
   onElementClick,
+  focusAnchor,
   children,
 }: {
   device: PreviewDevice;
   fontsHref: string;
   canvaMode?: boolean;
+  /** Rola a prévia até a seção com este id (SECTION_ANCHOR) — a configuração
+   *  guiada mostra a parte da página que a tela atual está mexendo. */
+  focusAnchor?: string;
   onElementClick?: (payload: VisualElementPayload) => void;
   children: React.ReactNode;
 }) {
@@ -118,6 +122,22 @@ export function PreviewFrame({
     link.href = fontsHref;
     doc.head.appendChild(link);
   }, [doc, fontsHref]);
+
+  // Rola uma vez por seção — e de novo só se ela não existia e acabou de
+  // aparecer (o primeiro depoimento digitado), para não puxar a cada letra.
+  const scrolledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!doc || !focusAnchor) return;
+    const t = setTimeout(() => {
+      const el = doc.getElementById(focusAnchor);
+      const key = el ? focusAnchor : `${focusAnchor}:sem-secao`;
+      if (scrolledFor.current === key) return;
+      scrolledFor.current = key;
+      const win = frameRef.current?.contentWindow;
+      if (win) win.scrollTo({ top: el ? Math.max(0, el.offsetTop - 12) : 0, behavior: 'smooth' });
+    }, 180);
+    return () => clearTimeout(t);
+  }, [doc, focusAnchor, children]);
 
   // Listener inteligente de cliques estilo Canva no documento do iframe
   useEffect(() => {

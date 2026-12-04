@@ -256,7 +256,7 @@ export const authService = {
 
       // 6. Quem entra pelo Google pula o formulário de cadastro: chega sem nome
       //    de negócio e sem WhatsApp. Sinaliza para a tela de boas-vindas
-      //    (/bem-vinda) coletar isso antes de soltar no painel.
+      //    (/comecar) coletar isso antes de soltar no painel.
       const needsOnboarding = profile.role === 'professional' && !!professionalId
         ? (criouAgora || await precisaOnboarding(professionalId))
         : false;

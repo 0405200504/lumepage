@@ -9,12 +9,15 @@ import { ActingBanner } from '@/components/salon/ActingBanner';
 import { ImpersonationBanner } from '@/components/admin/ImpersonationBanner';
 import { AdminNotices } from '@/components/dashboard/AdminNotices';
 import { AIAgentChat } from '@/components/ai/AIAgentChat';
-import { OnboardingTour } from '@/components/onboarding/OnboardingTour';
+import { ScreenHelp } from '@/components/onboarding/ScreenHelp';
+import { SetupAutoOpen } from '@/components/onboarding/SetupAutoOpen';
 import { PlanosOverlay } from '@/components/subscription/PlanosOverlay';
 import { ForcePasswordChange } from '@/components/auth/ForcePasswordChange';
 import { AppSplash } from '@/components/ui/AppSplash';
 import { mustChangePassword } from '@/lib/auth/must-change-password';
 import { professionalPrecisaOnboarding } from '@/lib/auth/onboarding';
+import { isDemo } from '@/lib/demo';
+import { isNewAccount } from '@/lib/onboarding/first-steps';
 import { planEnforced } from '@/lib/subscription/entitlements';
 import { accessBlockFor, type AccessBlock } from '@/lib/subscription/access-rules';
 import { ContaIndisponivelOverlay } from '@/components/subscription/ContaIndisponivelOverlay';
@@ -49,9 +52,12 @@ export default async function DashboardLayout({
   // Carimbo do checkout: faz o pagamento na Hubla voltar pra ESTA conta.
   let checkoutIdentity: CheckoutIdentity | null = null;
   let precisaBoasVindas = false;
-  // undefined = banco sem a migração v40; aí o tour cai no localStorage,
-  // como era antes. true/false vêm da conta e valem em qualquer aparelho.
-  let tourCompleted: boolean | undefined;
+  // Conta nova que ainda não passou pela configuração guiada (/comecar).
+  // `undefined` = banco sem a migração v40: quem decide é o aparelho.
+  let setupConcluido: boolean | undefined;
+  let semServicos = false;
+  // A ajuda "Como funciona esta tela" só abre sozinha nas primeiras semanas.
+  let contaNova = false;
 
   if (session.professional_id) {
     try {
@@ -67,7 +73,8 @@ export default async function DashboardLayout({
 
         brandName = prof.brand_name;
         avatarUrl = prof.profile_image_url ?? null;
-        tourCompleted = prof.tour_completed_at === undefined ? undefined : prof.tour_completed_at !== null;
+        setupConcluido = prof.tour_completed_at === undefined ? undefined : prof.tour_completed_at !== null;
+        contaNova = isNewAccount(prof.created_at);
         slug = prof.slug;
         subscriptionPlan = prof.subscription_plan ?? null;
         subscriptionStatus = prof.subscription_status ?? null;
@@ -87,13 +94,27 @@ export default async function DashboardLayout({
         accessBlock = accessBlockFor(prof);
       }
       pendingConversations = paused.length;
+
+      // Só consulta os serviços de quem ainda pode precisar da configuração.
+      if (setupConcluido !== true) {
+        const services = await dbService.getServicesByProfessional(session.professional_id).catch(() => null);
+        semServicos = services !== null && services.length === 0;
+      }
     } catch (e) {
       console.error('Erro ao buscar profissional no layout:', e);
     }
   }
 
+  // Quem pode ser mandado para a configuração guiada: a própria dona da
+  // conta, sem bloqueio na frente. Suporte e gerente de salão olham o painel
+  // como ele está.
+  const podeConfigurar = !session.impersonated_by && !session.is_salon_manager
+    && !isDemo(session.professional_id) && !accessBlock && !forcePasswordChange;
+
   // Sem negócio e sem WhatsApp o painel não tem o que mostrar — completa antes.
-  if (precisaBoasVindas) redirect('/bem-vinda');
+  // E conta nova sem nenhum serviço: ninguém conseguiria agendar, então o
+  // primeiro login cai direto na configuração guiada.
+  if (podeConfigurar && (precisaBoasVindas || (semServicos && setupConcluido === false))) redirect('/comecar');
 
   return (
     <div className="flex min-h-screen bg-bg">
@@ -148,6 +169,9 @@ export default async function DashboardLayout({
         {/* pb-24 no celular: o botão da Ana (canto inferior direito) não pode cobrir
             a última linha da tela. */}
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 lg:px-8 pt-1 pb-24 lg:pb-12">
+          {session.professional_id && (
+            <ScreenHelp professionalId={session.professional_id} autoShow={contaNova && !session.impersonated_by} />
+          )}
           <RouteTransition>{children}</RouteTransition>
         </main>
       </div>
@@ -157,18 +181,10 @@ export default async function DashboardLayout({
 
       <AIAgentChat />
 
-      {/* Tour de boas-vindas — só no primeiro contato da profissional (o
-          controle é por localStorage, dentro do componente).
-
-          NÃO monta enquanto houver um bloqueio na frente: com o paywall ou a
-          troca de senha obrigatória abertos, o tour navegaria por baixo de uma
-          tela que ela não consegue fechar. */}
-      {!accessBlock && !forcePasswordChange && (
-        <OnboardingTour
-          firstName={session.name?.split(' ')[0]}
-          professionalId={session.professional_id ?? undefined}
-          tourCompleted={tourCompleted}
-        />
+      {/* Banco sem a migração v40: a conta não guarda se a configuração
+          guiada já foi feita, então o aparelho decide (components/onboarding). */}
+      {podeConfigurar && semServicos && setupConcluido === undefined && session.professional_id && (
+        <SetupAutoOpen professionalId={session.professional_id} />
       )}
     </div>
   );

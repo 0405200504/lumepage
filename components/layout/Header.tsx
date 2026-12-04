@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { HelpCircle, ChevronRight, ShieldAlert, Menu } from 'lucide-react';
-import { OPEN_ONBOARDING_EVENT } from '@/components/onboarding/OnboardingTour';
+import { OPEN_HELP_EVENT } from '@/components/onboarding/ScreenHelp';
 import { OPEN_NAV_EVENT } from '@/components/layout/Sidebar';
 import { Avatar } from '@/components/ui/Avatar';
 import { LumeLogo } from '@/components/ui/LumeLogo';
@@ -222,9 +222,9 @@ export const Header: React.FC<HeaderProps> = ({ title, subtitle, userName, userE
           {role === 'professional' && (
             <button
               type="button"
-              aria-label="Rever o tutorial de boas-vindas"
-              title="Rever o tutorial de boas-vindas"
-              onClick={() => window.dispatchEvent(new Event(OPEN_ONBOARDING_EVENT))}
+              aria-label="Como funciona esta tela?"
+              title="Como funciona esta tela?"
+              onClick={() => window.dispatchEvent(new Event(OPEN_HELP_EVENT))}
               className="icon-chip h-10 w-10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
             >
               <HelpCircle className="h-[18px] w-[18px]" aria-hidden />
