@@ -27,11 +27,21 @@ export function AnaLive({ input, host, primaryColor }: {
   const leave = useCallback(() => {
     const engine = engineRef.current;
     if (!engine || !engine.getSnapshot().dirty) { host.onExit(); return; }
+    // Já terminou: não há tela para continuar, o caminho é o painel.
+    if (engine.getSnapshot().phase === 'pronto') {
+      clearAnaProgress(input.professionalId);
+      host.onFinish();
+      return;
+    }
     try {
       const key = setupStorageKey(input.professionalId);
       const cur = JSON.parse(localStorage.getItem(key) || '{}') as Record<string, unknown>;
-      const { areas, page } = engine.exportForScreens();
-      localStorage.setItem(key, JSON.stringify({ ...cur, ...(areas.length ? { areas } : {}), ...(page ? { page } : {}) }));
+      // `step`: as telas abrem direto na primeira parte que falta, sem
+      // perguntar de novo "como você prefere montar?".
+      const { areas, page, step } = engine.exportForScreens();
+      localStorage.setItem(key, JSON.stringify({
+        ...cur, ...(areas.length ? { areas } : {}), ...(page ? { page } : {}), ...(step ? { step } : {}),
+      }));
     } catch { /* modo privativo */ }
     clearAnaProgress(input.professionalId);
     // Recarrega de propósito: a configuração por telas precisa montar de novo.
@@ -42,6 +52,12 @@ export function AnaLive({ input, host, primaryColor }: {
   // Guardado fora da renderização: `leave` só é chamado em resposta a um toque.
   const { engine } = brain;
   React.useEffect(() => { engineRef.current = engine; }, [engine]);
+
+  // Chegou ao "Tudo pronto": a configuração está concluída, com ou sem o
+  // toque em "Ir para o painel".
+  const finished = brain.phase === 'pronto';
+  const onDone = host.onDone;
+  React.useEffect(() => { if (finished) onDone?.(); }, [finished, onDone]);
 
   return (
     <AnaSetup

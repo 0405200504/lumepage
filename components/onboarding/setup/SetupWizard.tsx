@@ -120,6 +120,12 @@ export interface AnaHost {
   onSkip: () => void;
   /** Terminou: marca a configuração como concluída e vai para o painel. */
   onFinish: () => void;
+  /**
+   * A conversa chegou ao fim (cartão "Tudo pronto"): marca a configuração
+   * como concluída mesmo que a pessoa feche o app sem tocar em "Ir para o
+   * painel" — igual à última tela do caminho por telas.
+   */
+  onDone?: () => void;
 }
 
 
@@ -152,8 +158,8 @@ const GROUP_OF: Partial<Record<StepId, string>> = {
 };
 
 /** Onde a conversa com a Ana é desenhada (quem desenha é `render`). */
-function AnaSlot({ render, onExit, onSkip, onFinish }: AnaHost & { render: (host: AnaHost) => React.ReactNode }) {
-  return <>{render({ onExit, onSkip, onFinish })}</>;
+function AnaSlot({ render, onExit, onSkip, onFinish, onDone }: AnaHost & { render: (host: AnaHost) => React.ReactNode }) {
+  return <>{render({ onExit, onSkip, onFinish, onDone })}</>;
 }
 
 export function SetupWizard(props: SetupWizardProps) {
@@ -535,6 +541,7 @@ export function SetupWizard(props: SetupWizardProps) {
         onExit={() => history.back()}
         onSkip={skipAll}
         onFinish={() => { conclude(); toPanel(); }}
+        onDone={conclude}
       />
     );
   }

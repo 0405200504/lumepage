@@ -76,6 +76,22 @@ function cleanSay(v: string): string {
 }
 
 /**
+ * A pessoa nunca vê código interno: se a IA citar o id de um modelo, cor ou
+ * letra ("revista-chumbo"), a frase sai com o nome ("Revista Chumbo").
+ */
+function sayWithNames(v: string, options: { id: string; name: string }[] = []): string {
+  let out = cleanSay(v);
+  // Ids mais longos primeiro: "atelie-vinho-claro" antes de "atelie-vinho".
+  for (const o of [...options].sort((a, b) => b.id.length - a.id.length)) {
+    if (!o.id || !out.includes(o.id)) continue;
+    // Os ids são só letras minúsculas, números e hífen: não precisam de escape.
+    if (!/^[a-z0-9-]+$/.test(o.id)) continue;
+    out = out.replace(new RegExp(`["'“”‘’]?${o.id}["'“”‘’]?`, 'g'), o.name);
+  }
+  return out;
+}
+
+/**
  * O elogio veio mesmo do que ela escreveu? Mais da metade das palavras do
  * depoimento precisa estar na mensagem — é a trava contra depoimento
  * "melhorado" ou inventado. (Com print não dá para conferir: vale a leitura.)
@@ -197,13 +213,14 @@ const lookStage = def({
 - Pediu para ver outros ou mais opções, sem dizer como quer: "more".
 - Descreveu o que quer (mais escuro, mais claro, rosa, clean, de revista, com cara de barbearia): "update" com o "lookId" da lista que mais combina e seja diferente do marcado. Em "say", diga qual você marcou e por quê, em uma frase, e peça para olhar a prévia.
 - "lookId" tem de ser um id EXATO da lista. Sem mudança, repita o marcado.
+- Em "say", chame o modelo pelo NOME dele (ex.: Revista Chumbo), nunca pelo id.
 Modelos:
 ${options(req.state.looks)}`,
   finish: (out, req) => {
     const valid = (req.state.looks ?? []).some((l) => l.id === out.lookId);
     const changed = valid && out.lookId !== req.state.lookId;
     const intent: AnaIntent = out.intent === 'update' ? (changed ? 'update' : 'other') : out.intent;
-    return { intent, say: cleanSay(out.say), lookId: changed ? out.lookId : undefined };
+    return { intent, say: sayWithNames(out.say, req.state.looks), lookId: changed ? out.lookId : undefined };
   },
 });
 
@@ -222,7 +239,7 @@ ${options(req.state.fonts)}`,
     const font = (req.state.fonts ?? []).some((f) => f.id === out.fontId) ? out.fontId : req.state.fontId;
     const changed = palette !== req.state.paletteId || font !== req.state.fontId;
     const intent: AnaIntent = out.intent === 'update' ? (changed ? 'update' : 'other') : out.intent;
-    return { intent, say: cleanSay(out.say), paletteId: palette, fontId: font };
+    return { intent, say: sayWithNames(out.say, [...(req.state.palettes ?? []), ...(req.state.fonts ?? [])]), paletteId: palette, fontId: font };
   },
 });
 

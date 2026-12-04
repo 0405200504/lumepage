@@ -86,6 +86,12 @@ export interface AnaData {
   photos: string[];
   hero: { headline: string; highlight: string; subheadline: string } | null;
   aboutText: string | null;
+  /**
+   * Ela pulou o "sobre você". O texto pronto da área afirma coisas que ela
+   * não disse (autoclave, anamnese, teste de mecha…), e a Ana não publica isso
+   * por ela: a página sai sem essa parte e com a capa só convidando a agendar.
+   */
+  aboutSkipped?: boolean;
   showDescriptions: boolean;
   testimonials: { name: string; text: string; fromPrint?: boolean }[];
   faq: { question: string; answer: string }[];
@@ -206,12 +212,16 @@ export function anaPageParts(inp: AnaEngineInput, d: AnaData) {
     hours: d.week ? summarizeWeek(d.week) : '',
   };
   const first = inp.name.trim().split(/\s+/)[0];
+  const noAbout = !!d.aboutSkipped && !d.aboutText;
+  const presetHero = NICHE_PRESETS[niche].content.hero;
   const edits: PageEdits = {
     ...emptyPageEdits(),
     // A foto dela (se a conta tem) continua na capa; sem ela, vai o 1º trabalho.
     heroImageUrl: inp.seed.photoUrl ? undefined : d.photos[0],
     gallery: d.photos.map((url, i) => ({ id: `g${i}`, url, caption: '' })),
-    hero: d.hero ?? undefined,
+    hero: d.hero ?? (noAbout
+      ? { headline: presetHero.headline, highlight: presetHero.highlight, subheadline: 'Escolha o serviço, veja os horários livres e marque em poucos toques.' }
+      : undefined),
     about: d.aboutText
       ? (first ? { title: 'Muito prazer,', highlight: `${first}.`, text: d.aboutText } : { title: 'Um pouco', highlight: 'sobre mim.', text: d.aboutText })
       : undefined,
@@ -221,7 +231,7 @@ export function anaPageParts(inp: AnaEngineInput, d: AnaData) {
     colors: palette ? { ...palette.colors } : undefined,
     fontPair: d.fontId ?? undefined,
     // As dúvidas e os depoimentos que vêm com a área são exemplo: só aparecem os dela.
-    sections: { faq: d.faq.length > 0, testimonials: d.testimonials.length > 0 },
+    sections: { faq: d.faq.length > 0, testimonials: d.testimonials.length > 0, ...(noAbout ? { about: false } : {}) },
   };
   return { niche, look, essentials, edits };
 }
@@ -346,13 +356,21 @@ export class AnaEngine {
 
   /**
    * O que as telas de /comecar precisam para continuar de onde a conversa
-   * parou: a área e, se a página já tinha começado, o modelo e o que ela fez.
+   * parou: a área, a tela em que o caminho segue (a primeira que ainda não
+   * foi feita) e, se a página já tinha começado, o modelo e o que ela fez.
    */
   exportForScreens() {
     const d = this.d;
-    if (!d.pageStarted || d.published) return { areas: d.area ? [d.area] : [], page: null };
+    const done = this.snap.done;
+    const step: 'horarios' | 'pagina' | 'whatsapp' | null = !done.includes('servicos') ? null
+      : !done.includes('horarios') ? 'horarios'
+      : this.includePage && !d.published ? 'pagina'
+      : this.phases.includes('whatsapp') && !done.includes('whatsapp') ? 'whatsapp'
+      : null;
+    const areas = d.area ? [d.area] : [];
+    if (!d.pageStarted || d.published) return { areas, page: null, step };
     const { look, essentials, edits } = anaPageParts(this.inp, d);
-    return { areas: d.area ? [d.area] : [], page: { mode: 'site' as const, lookId: look.look.id, essentials, edits } };
+    return { areas, page: { mode: 'site' as const, lookId: look.look.id, essentials, edits }, step };
   }
 
   // ── Assinatura (useSyncExternalStore) ──
@@ -635,7 +653,7 @@ export class AnaEngine {
         if (res.intent === 'confirm' && st === 'texts-check') { await this.saveCurrent(); return; }
         if (res.intent === 'skip') { await this.skip('about'); return; }
         if (res.intent === 'update' && res.hero && res.aboutText) {
-          this.setData({ hero: res.hero, aboutText: res.aboutText });
+          this.setData({ hero: res.hero, aboutText: res.aboutText, aboutSkipped: false });
           await this.proposeTexts(res.say || 'Escrevi assim, com as suas palavras:');
           return;
         }
@@ -855,7 +873,8 @@ export class AnaEngine {
   private async proposeTestimonials(intro: string) {
     // O cartão do pedido (sem depoimentos) não foi "corrigido": só respondido.
     if (this.stage === 'testimonials' && this.pending) { this.setCard(this.pending, 'info'); this.pending = null; }
-    await this.say([intro, { card: { kind: 'testimonials', items: [...this.d.testimonials] } }, 'Tem mais algum? Se não, posso colocar esses.'], {
+    const one = this.d.testimonials.length === 1;
+    await this.say([intro, { card: { kind: 'testimonials', items: [...this.d.testimonials] } }, `Tem mais algum? Se não, posso colocar ${one ? 'esse' : 'esses'}.`], {
       stage: 'testimonials-check', suggestions: ['Pode colocar'],
     });
   }
@@ -906,12 +925,17 @@ export class AnaEngine {
       swatch: { background: colors.background, primary: colors.primary, foreground: colors.foreground },
       checks: [
         { label: `Capa: “${`${hero?.headline ?? ''} ${hero?.highlight ?? ''}`.trim()}”`, ok: true },
-        { label: d.aboutText ? 'Sobre você, com as suas palavras' : 'Sobre você, com um texto pronto da sua área', ok: !!d.aboutText },
-        { label: `${n} ${n === 1 ? 'serviço' : 'serviços'} com preço e tempo${described ? ' e explicação' : ''}`, ok: true },
+        {
+          label: d.aboutText ? 'Sobre você, com as suas palavras'
+            : d.aboutSkipped ? 'Sem o "sobre você" por enquanto'
+            : 'Sobre você, com um texto pronto da sua área',
+          ok: !!d.aboutText,
+        },
+        { label: `${n} ${n === 1 ? 'serviço' : 'serviços'} com ${described ? 'preço, tempo e explicação' : 'preço e tempo'}`, ok: true },
         { label: d.photos.length ? `${d.photos.length} ${d.photos.length === 1 ? 'foto do seu trabalho' : 'fotos dos seus trabalhos'}` : 'Sem fotos por enquanto', ok: d.photos.length > 0 },
         { label: d.testimonials.length ? `${d.testimonials.length} ${d.testimonials.length === 1 ? 'depoimento' : 'depoimentos'}` : 'Sem depoimentos por enquanto', ok: d.testimonials.length > 0 },
         { label: d.faq.length ? `${d.faq.length} ${d.faq.length === 1 ? 'dúvida respondida' : 'dúvidas respondidas'}` : 'Sem dúvidas frequentes', ok: d.faq.length > 0 },
-        { label: [address ? 'Endereço' : '', 'Horários', ig ? 'Instagram' : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1'), ok: true },
+        { label: [address ? 'Endereço' : '', address ? 'horários' : 'Horários', ig ? 'Instagram' : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' e $1'), ok: true },
         { label: 'Botão de agendar em toda a página', ok: true },
       ],
     };
@@ -935,7 +959,12 @@ export class AnaEngine {
     switch (part) {
       case 'look': await this.proposeLooks(['Claro. Toca num modelo pra ver como fica:']); return;
       case 'style': await this.proposeStyle('Essas cores e letras combinam com o seu modelo:'); return;
-      case 'texts': await this.proposeTexts('Os textos estão assim. Me fala o que você quer mudar:'); return;
+      case 'texts':
+        // Sem texto dela ainda (pulou ou nem chegou): em vez de mostrar o
+        // texto pronto da área, a Ana pede que ela conte.
+        if (!this.d.aboutText) { await this.askAbout(['Claro.']); return; }
+        await this.proposeTexts('Os textos estão assim. Me fala o que você quer mudar:');
+        return;
       case 'service-texts': await this.proposeServiceTexts('As explicações estão assim. Me fala qual você quer mudar:'); return;
       case 'photos': await this.askPhotos(['Pode mandar as fotos por aqui:']); return;
       case 'testimonials': await this.askTestimonials(); return;
@@ -959,7 +988,11 @@ export class AnaEngine {
         await this.askAbout(['Sem problema. A galeria fica escondida por enquanto, e você coloca as fotos depois na aba Minha Página.']);
         return;
       case 'about':
-        await this.say(['Tudo bem. Deixei um texto pronto que combina com a sua área, e você troca quando quiser na aba Minha Página.']);
+        this.closePending('replaced');
+        if (back) { await this.proposeReview('Tudo bem.'); return; }
+        // Pulou: sai junto o texto que estava em conferência.
+        this.setData({ hero: null, aboutText: null, aboutSkipped: true });
+        await this.say(['Tudo bem. A parte "sobre você" fica fora da página por enquanto: eu não escrevo sobre você sem você me contar. Dá pra colocar depois na aba Minha Página.']);
         await this.writeServiceTexts(`Agora escrevi uma explicação curta pra cada serviço, pra quem for agendar saber o que está incluso:`);
         return;
       case 'testimonials':

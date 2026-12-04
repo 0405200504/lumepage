@@ -180,7 +180,7 @@ export function AnaSetup({
             )}
             <form
               onSubmit={(e) => { e.preventDefault(); submit(); }}
-              className="flex items-end gap-1.5 rounded-[26px] border border-line bg-surface shadow-[var(--shadow-sm)] px-2 py-1.5 focus-within:border-n-400 transition-ui"
+              className="flex items-end gap-1.5 rounded-[26px] border border-line bg-surface shadow-[var(--shadow-sm)] px-2 py-1.5 focus-within:border-wine-700/45 transition-ui"
             >
               <button
                 type="button"
@@ -201,7 +201,10 @@ export function AnaSetup({
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}
                 placeholder={listening ? 'Ouvindo… toque no microfone para enviar' : 'Escreva ou toque no microfone'}
                 disabled={listening}
-                className="flex-1 min-w-0 resize-none bg-transparent py-2.5 text-body text-heading placeholder:text-n-400 focus:outline-none disabled:opacity-60 max-h-40"
+                // Sem o anel de foco global: aqui ele vira um retângulo dentro
+                // da pílula. Quem mostra o foco é a borda da própria caixa.
+                style={{ outline: 'none' }}
+                className="flex-1 min-w-0 resize-none bg-transparent py-2.5 text-body text-heading placeholder:text-n-400 disabled:opacity-60 max-h-40"
               />
               <button
                 type="submit"
