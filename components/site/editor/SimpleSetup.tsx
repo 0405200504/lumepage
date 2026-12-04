@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import type { SiteConfig, SitePageMode, SiteTheme } from '@/types/site';
 import { NICHE_LIST, type NicheId } from '@/lib/site/presets';
-import { buildQuickSite } from '@/lib/site/quick-build';
+import { applyPageEdits, buildQuickSite, emptyPageEdits } from '@/lib/site/quick-build';
 import { getLook, resolveLook, SITE_LOOKS, type ResolvedLook } from '@/lib/site/looks';
 import { LookPicker } from './LookPicker';
 import { EssentialsForm, type EssentialsValue } from './EssentialsForm';
@@ -109,15 +109,21 @@ export function SimpleSetup({
   const activeTheme: SiteTheme = look?.theme || initialConfig.theme;
   const activeTemplateId = look?.template.id || initialTemplateId;
 
-  const build = () => buildQuickSite({
-    niche,
-    templateId: activeTemplateId,
-    look,
-    mode,
-    essentials,
-    email: initialConfig.identity.email || undefined,
-    logoUrl: initialConfig.identity.logoUrl || undefined,
-  });
+  const build = () => {
+    const quick = buildQuickSite({
+      niche,
+      templateId: activeTemplateId,
+      look,
+      mode,
+      essentials,
+      email: initialConfig.identity.email || undefined,
+      logoUrl: initialConfig.identity.logoUrl || undefined,
+    });
+    // Os depoimentos e os números que vêm com a área são EXEMPLO. Página de
+    // verdade não vai ao ar com eles: as duas partes nascem vazias e ela
+    // preenche com os dela na edição.
+    return { ...quick, config: applyPageEdits(quick.config, emptyPageEdits()) };
+  };
 
   const finish = async (publish: boolean) => {
     setBusy(true);

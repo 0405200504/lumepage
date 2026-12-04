@@ -118,7 +118,7 @@ export const AREAS: Area[] = [
     ],
   },
   {
-    id: 'barba', label: 'Barbearia', niche: 'hair',
+    id: 'barba', label: 'Barbearia', niche: 'barber',
     suggestions: [
       { name: 'Corte masculino', duration: 40 },
       { name: 'Barba', duration: 30 },

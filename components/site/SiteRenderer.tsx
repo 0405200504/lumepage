@@ -34,6 +34,7 @@ import ClinicSage from './templates/ClinicSage';
 import EditorialBronze from './templates/EditorialBronze';
 import RoseChampagne from './templates/RoseChampagne';
 import LinksPage from './templates/LinksPage';
+import { AtelieRetrato, AtelieCapa, AtelieArco, AtelieRevista } from './templates/Atelie';
 
 /**
  * Único ponto de ligação entre o id do template (banco) e o componente (código).
@@ -47,6 +48,10 @@ const REGISTRY: Record<string, TemplateComponent> = {
   'clinic-sage': ClinicSage,
   'editorial-bronze': EditorialBronze,
   'rose-champagne': RoseChampagne,
+  'atelie-retrato': AtelieRetrato,
+  'atelie-capa': AtelieCapa,
+  'atelie-arco': AtelieArco,
+  'atelie-revista': AtelieRevista,
 };
 
 interface SiteRendererProps {

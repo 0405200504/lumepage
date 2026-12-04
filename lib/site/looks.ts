@@ -48,6 +48,138 @@ export interface SiteLook {
 }
 
 export const SITE_LOOKS: SiteLook[] = [
+  // ── Coleção Ateliê ────────────────────────────────────────────────────────
+  // Os modelos novos vêm primeiro: são os que a escolha deve mostrar antes.
+  // Cada um tem a SUA paleta e nenhuma família de título aparece mais de duas
+  // vezes: é o que faz os 16 parecerem 16 marcas, não 4 páginas recoloridas.
+  {
+    id: 'atelie-bronze',
+    name: 'Ateliê Bronze',
+    tagline: 'Creme e bronze, foto em cartão com selo. O clássico que sempre parece caro.',
+    vibe: 'elegante',
+    templateId: 'atelie-retrato', paletteId: 'rose-champagne', fontPairId: 'playfair-poppins', radius: 'soft',
+    niches: ['lashes_brows', 'esthetics', 'nails', 'general'],
+  },
+  {
+    id: 'atelie-vinho',
+    name: 'Ateliê Vinho',
+    tagline: 'Fundo blush com vinho profundo e serifa fina de alta-costura.',
+    vibe: 'elegante',
+    templateId: 'atelie-retrato', paletteId: 'atelie-vinho', fontPairId: 'cormorant-jost', radius: 'soft',
+    niches: ['nails', 'lashes_brows', 'general'],
+  },
+  {
+    id: 'atelie-manteiga',
+    name: 'Ateliê Manteiga',
+    tagline: 'Amarelo-manteiga com cacau e serifa macia. Quente, atual e acolhedor.',
+    vibe: 'acolhedor',
+    templateId: 'atelie-retrato', paletteId: 'atelie-manteiga', fontPairId: 'fraunces-figtree', radius: 'round',
+    niches: ['hair', 'massage_spa', 'general'],
+  },
+  {
+    id: 'atelie-brasa',
+    name: 'Ateliê Brasa',
+    tagline: 'Carvão com laranja-brasa e título de letreiro antigo. Barbearia de respeito.',
+    vibe: 'escuro',
+    templateId: 'atelie-retrato', paletteId: 'atelie-brasa', fontPairId: 'dmserif-dmsans', radius: 'sharp',
+    niches: ['barber', 'general'],
+  },
+  {
+    id: 'maison-noir',
+    name: 'Maison Noir',
+    tagline: 'Foto de capa, preto e champagne, letra de revista de moda.',
+    vibe: 'escuro',
+    templateId: 'atelie-capa', paletteId: 'atelie-noir', fontPairId: 'bodoni-jost', radius: 'sharp',
+    niches: ['barber', 'hair', 'lashes_brows', 'general'],
+  },
+  {
+    id: 'maison-espresso',
+    name: 'Maison Espresso',
+    tagline: 'Café escuro e cobre, com cara de barbearia clássica de couro e madeira.',
+    vibe: 'escuro',
+    templateId: 'atelie-capa', paletteId: 'atelie-espresso', fontPairId: 'playfair-montserrat', radius: 'soft',
+    niches: ['barber', 'general'],
+  },
+  {
+    id: 'maison-meianoite',
+    name: 'Maison Meia-noite',
+    tagline: 'Azul quase preto com latão e letra romana de fachada. Sério e confiável.',
+    vibe: 'escuro',
+    templateId: 'atelie-capa', paletteId: 'atelie-meianoite', fontPairId: 'marcellus-jost', radius: 'sharp',
+    niches: ['barber', 'hair', 'esthetics', 'general'],
+  },
+  {
+    id: 'maison-pedra',
+    name: 'Maison Pedra',
+    tagline: 'Foto de capa e o resto em tom de pedra com tinta preta. Sóbrio, de arquitetura.',
+    vibe: 'clean',
+    templateId: 'atelie-capa', paletteId: 'atelie-pedra', fontPairId: 'instrument-hanken', radius: 'sharp',
+    niches: ['nails', 'esthetics', 'hair', 'barber', 'general'],
+  },
+  {
+    id: 'galeria-rose',
+    name: 'Galeria Rosé',
+    tagline: 'Foto em arco, pérola e rosé com muito respiro. Cara de boutique.',
+    vibe: 'doce',
+    templateId: 'atelie-arco', paletteId: 'atelie-rose', fontPairId: 'cormorant-montserrat', radius: 'round',
+    niches: ['nails', 'lashes_brows', 'general'],
+  },
+  {
+    id: 'galeria-lavanda',
+    name: 'Galeria Lavanda',
+    tagline: 'Lilás bem claro com ameixa e letra de marca de moda. Delicado e atual.',
+    vibe: 'doce',
+    templateId: 'atelie-arco', paletteId: 'atelie-lavanda', fontPairId: 'jost-cormorant', radius: 'round',
+    niches: ['lashes_brows', 'nails', 'esthetics'],
+  },
+  {
+    id: 'galeria-terracota',
+    name: 'Galeria Terracota',
+    tagline: 'Areia e terracota em arco, com letra romana de boutique. Quente e artesanal.',
+    vibe: 'acolhedor',
+    templateId: 'atelie-arco', paletteId: 'atelie-terracota', fontPairId: 'marcellus-karla', radius: 'round',
+    niches: ['massage_spa', 'hair', 'esthetics'],
+  },
+  {
+    id: 'galeria-bordo',
+    name: 'Galeria Bordô',
+    tagline: 'Vinho escuro com rosé, em arco. Boutique noturna.',
+    vibe: 'escuro',
+    templateId: 'atelie-arco', paletteId: 'atelie-bordo', fontPairId: 'instrument-hanken', radius: 'soft',
+    niches: ['lashes_brows', 'nails'],
+  },
+  {
+    id: 'revista-carvao',
+    name: 'Revista Carvão',
+    tagline: 'Título enorme em tinta preta sobre papel. Visual de editorial de moda.',
+    vibe: 'ousado',
+    templateId: 'atelie-revista', paletteId: 'atelie-carvao', fontPairId: 'bodoni-jost', radius: 'sharp',
+    niches: ['hair', 'nails', 'barber', 'general'],
+  },
+  {
+    id: 'revista-petroleo',
+    name: 'Revista Petróleo',
+    tagline: 'Névoa e azul-petróleo, letra moderna com a palavra-chave em itálico. Para clínica e estética.',
+    vibe: 'clean',
+    templateId: 'atelie-revista', paletteId: 'atelie-petroleo', fontPairId: 'hanken-instrument', radius: 'soft',
+    niches: ['esthetics', 'massage_spa', 'general'],
+  },
+  {
+    id: 'revista-chumbo',
+    name: 'Revista Chumbo',
+    tagline: 'Chumbo e prata com título de cartaz, em caixa alta. Barbearia moderna e tatuagem.',
+    vibe: 'escuro',
+    templateId: 'atelie-revista', paletteId: 'atelie-chumbo', fontPairId: 'barlow-barlow', radius: 'sharp',
+    niches: ['barber', 'general'],
+  },
+  {
+    id: 'revista-garrafa',
+    name: 'Revista Garrafa',
+    tagline: 'Verde-garrafa com ouro velho e serifa macia. Marca de herança.',
+    vibe: 'escuro',
+    templateId: 'atelie-revista', paletteId: 'atelie-garrafa', fontPairId: 'fraunces-figtree', radius: 'sharp',
+    niches: ['barber', 'hair', 'massage_spa', 'general'],
+  },
   // ── Editorial Nude ────────────────────────────────────────────────────────
   {
     id: 'nude-editorial',
@@ -350,6 +482,15 @@ export const SITE_LOOKS: SiteLook[] = [
     niches: ['hair', 'nails', 'general'],
   },
 ];
+
+/**
+ * Modelo da Coleção Ateliê? São os que a escolha mostra. Os anteriores
+ * continuam cadastrados (página publicada com um deles não muda) e aparecem
+ * só para quem pede "ver os modelos antigos".
+ */
+export function isAtelieLook(look: SiteLook): boolean {
+  return look.templateId.startsWith('atelie-');
+}
 
 export function getLook(id: string | null | undefined): SiteLook | undefined {
   return SITE_LOOKS.find(l => l.id === id);

@@ -31,6 +31,19 @@ export interface SiteFontPair {
   titleTracking: string;
   /** Folha do Google Fonts com TODOS os pesos que os templates usam. */
   href: string;
+
+  // ── Afinação fina (lida só pelos modelos Ateliê; os demais ignoram) ──────
+  /** Quanto o título cresce ou encolhe para ocupar o mesmo espaço das outras
+   *  famílias (Cormorant é miúda, grotesca é graúda). 1 = sem ajuste. */
+  titleScale?: number;
+  /** Título em caixa alta: famílias condensadas só funcionam assim. */
+  titleUppercase?: boolean;
+  /** Família do trecho em destaque quando ele NÃO é o itálico do próprio
+   *  título (ex.: título sem serifa com a palavra-chave em serifa itálica). */
+  accentStack?: string;
+  /** Tamanho e peso do destaque em relação ao título. */
+  accentScale?: number;
+  accentWeight?: number;
 }
 
 /**
@@ -40,6 +53,105 @@ export interface SiteFontPair {
  * negrito, que é o que deixa a página com cara de rascunho.
  */
 export const SITE_FONT_PAIRS: SiteFontPair[] = [
+  // ── Coleção Ateliê ────────────────────────────────────────────────────────
+  // Duplas de vitrine, afinadas uma a uma (tamanho, peso e destaque).
+  {
+    id: 'cormorant-jost',
+    name: 'Alta-costura',
+    mood: 'Serifa fina e alta com corpo geométrico e leve. A dupla mais "grife".',
+    titleFamily: 'Cormorant Garamond',
+    bodyFamily: 'Jost',
+    titleStack: "'Cormorant Garamond', Garamond, Georgia, serif",
+    bodyStack: "'Jost', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 400,
+    titleTracking: '-0.005em',
+    titleScale: 1.14,
+    href: 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300;1,400;1,500&family=Jost:wght@300;400;500;600;700&display=swap',
+  },
+  {
+    id: 'instrument-hanken',
+    name: 'Editorial Atual',
+    mood: 'Serifa estreita de revista independente, com corpo limpo. Atual sem ser moda passageira.',
+    titleFamily: 'Instrument Serif',
+    bodyFamily: 'Hanken Grotesk',
+    titleStack: "'Instrument Serif', Georgia, 'Times New Roman', serif",
+    bodyStack: "'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 400,
+    titleTracking: '-0.01em',
+    titleScale: 1.16,
+    href: 'https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@300;400;500;600;700&display=swap',
+  },
+  {
+    id: 'fraunces-figtree',
+    name: 'Orgânico Fino',
+    mood: 'Serifa macia no corte de título, com corpo arredondado e leve. Bem-estar com cara de marca.',
+    titleFamily: 'Fraunces',
+    bodyFamily: 'Figtree',
+    titleStack: "'Fraunces', Georgia, serif",
+    bodyStack: "'Figtree', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 400,
+    titleTracking: '-0.02em',
+    href: 'https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..600;1,9..144,300..600&family=Figtree:wght@300;400;500;600;700&display=swap',
+  },
+  {
+    id: 'marcellus-jost',
+    name: 'Clássico Romano',
+    mood: 'Letra de fachada antiga com corpo geométrico. Passa tradição e autoridade.',
+    titleFamily: 'Marcellus',
+    bodyFamily: 'Jost',
+    titleStack: "'Marcellus', 'Times New Roman', serif",
+    bodyStack: "'Jost', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 400,
+    titleTracking: '0.01em',
+    href: 'https://fonts.googleapis.com/css2?family=Marcellus&family=Jost:wght@300;400;500;600;700&display=swap',
+  },
+  {
+    id: 'barlow-barlow',
+    name: 'Cartaz de Barbearia',
+    mood: 'Letra estreita e forte, em caixa alta. Cara de cartaz, de estúdio e de barbearia.',
+    titleFamily: 'Barlow Condensed',
+    bodyFamily: 'Barlow',
+    titleStack: "'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif",
+    bodyStack: "'Barlow', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 600,
+    titleTracking: '0.01em',
+    titleScale: 1.2,
+    titleUppercase: true,
+    href: 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Barlow:wght@300;400;500;600;700&display=swap',
+  },
+  {
+    id: 'hanken-instrument',
+    name: 'Moderno com Assinatura',
+    mood: 'Título sem serifa, firme e apertado, com a palavra-chave em serifa itálica.',
+    titleFamily: 'Hanken Grotesk',
+    bodyFamily: 'Hanken Grotesk',
+    titleStack: "'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif",
+    bodyStack: "'Hanken Grotesk', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 500,
+    titleTracking: '-0.03em',
+    titleScale: 0.94,
+    accentStack: "'Instrument Serif', Georgia, serif",
+    accentScale: 1.12,
+    accentWeight: 400,
+    href: 'https://fonts.googleapis.com/css2?family=Hanken+Grotesk:ital,wght@0,300;0,400;0,500;0,600;0,700;1,500&family=Instrument+Serif:ital@0;1&display=swap',
+  },
+  {
+    id: 'jost-cormorant',
+    name: 'Moda Leve',
+    mood: 'Título geométrico e fino, de marca de moda, com a palavra-chave em serifa itálica.',
+    titleFamily: 'Jost',
+    bodyFamily: 'Jost',
+    titleStack: "'Jost', ui-sans-serif, system-ui, sans-serif",
+    bodyStack: "'Jost', ui-sans-serif, system-ui, sans-serif",
+    titleWeight: 400,
+    titleTracking: '-0.015em',
+    titleScale: 0.96,
+    accentStack: "'Cormorant Garamond', Georgia, serif",
+    accentScale: 1.18,
+    accentWeight: 500,
+    href: 'https://fonts.googleapis.com/css2?family=Jost:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Cormorant+Garamond:ital,wght@1,400;1,500&display=swap',
+  },
+  // ── Clássicas do catálogo ────────────────────────────────────────────────
   {
     id: 'playfair-inter',
     name: 'Clássico Editorial',
@@ -62,6 +174,7 @@ export const SITE_FONT_PAIRS: SiteFontPair[] = [
     bodyStack: "'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif",
     titleWeight: 300,
     titleTracking: '0.01em',
+    titleScale: 1.12,
     href: 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;0,700;1,300;1,400;1,500&family=Inter:wght@300;400;500;600;700&display=swap',
   },
   {
@@ -74,6 +187,7 @@ export const SITE_FONT_PAIRS: SiteFontPair[] = [
     bodyStack: "'Montserrat', ui-sans-serif, system-ui, sans-serif",
     titleWeight: 500,
     titleTracking: 'normal',
+    titleScale: 1.12,
     href: 'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Montserrat:wght@300;400;500;600;700&display=swap',
   },
   {
@@ -255,12 +369,17 @@ export function isValidFontPairId(id: unknown): id is string {
  */
 export const FONT_SAMPLE_HREF =
   'https://fonts.googleapis.com/css2'
-  + '?family=Bodoni+Moda:wght@400;500;600'
+  + '?family=Barlow:wght@400;500;600'
+  + '&family=Barlow+Condensed:wght@500;600'
+  + '&family=Bodoni+Moda:wght@400;500;600'
   + '&family=Cormorant+Garamond:wght@300;400;500;600'
   + '&family=DM+Sans'
   + '&family=DM+Serif+Display'
   + '&family=EB+Garamond:wght@400;500;600'
-  + '&family=Fraunces:wght@400;500;600'
+  + '&family=Figtree:wght@400;500;600'
+  + '&family=Fraunces:opsz,wght@9..144,300..600'
+  + '&family=Hanken+Grotesk:wght@400;500;600'
+  + '&family=Instrument+Serif:ital@0;1'
   + '&family=Inter:wght@400;500;600'
   + '&family=Josefin+Sans:wght@400;500;600'
   + '&family=Jost:wght@400;500;600'

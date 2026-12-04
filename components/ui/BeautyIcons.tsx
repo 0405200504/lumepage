@@ -108,6 +108,7 @@ const NICHE_ICON: Record<NicheId, AnyIcon> = {
   lashes_brows: LashesIcon,
   esthetics: ScanFace,
   hair: Scissors,
+  barber: BarberPoleIcon,
   massage_spa: StonesIcon,
   general: Store,
 };

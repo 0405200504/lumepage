@@ -18,6 +18,7 @@ export type NicheId =
   | 'lashes_brows'
   | 'esthetics'
   | 'hair'
+  | 'barber'
   | 'massage_spa'
   | 'general';
 
@@ -74,8 +75,8 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     name: 'Unhas & Nail Designer',
     badge: 'Alongamento & Blindagem',
     description: 'Alongamento em fibra/gel, blindagem diamante, nail art autoral e cuidados com unhas naturais.',
-    recommendedTemplateId: 'editorial-nude',
-    recommendedLookId: 'nude-editorial',
+    recommendedTemplateId: 'atelie-retrato',
+    recommendedLookId: 'atelie-vinho',
     keywords: ['alongamento em gel', 'fibra de vidro', 'blindagem', 'nail art', 'manicure'],
     sampleRoles: ['Nail Designer Especialista', 'Manicure & Nail Artist', 'Especialista em Alongamento'],
     content: {
@@ -145,8 +146,8 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     name: 'Cílios & Sobrancelhas',
     badge: 'Olhar Marcante',
     description: 'Extensão de cílios (fio a fio, volume brasileiro/russo), lash lifting, design personalizado e brow lamination.',
-    recommendedTemplateId: 'gold-premium',
-    recommendedLookId: 'ouro-discreto',
+    recommendedTemplateId: 'atelie-retrato',
+    recommendedLookId: 'atelie-bronze',
     keywords: ['extensão de cílios', 'lash lifting', 'volume brasileiro', 'brow lamination', 'design de sobrancelhas'],
     sampleRoles: ['Lash & Brow Designer', 'Especialista em Olhar', 'Master em Extensão de Cílios'],
     content: {
@@ -211,8 +212,8 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     name: 'Estética & Skincare',
     badge: 'Pele Radiante & Corpo',
     description: 'Limpeza de pele profunda, peelings químicos, hidratação avançada, drenagem linfática e protocolos faciais/corporais.',
-    recommendedTemplateId: 'clinic-sage',
-    recommendedLookId: 'clinica-sage',
+    recommendedTemplateId: 'atelie-revista',
+    recommendedLookId: 'revista-petroleo',
     keywords: ['limpeza de pele', 'peeling', 'drenagem linfática', 'estética facial', 'rejuvenescimento'],
     sampleRoles: ['Esteticista & Cosmetóloga', 'Especialista em Saúde da Pele', 'Terapeuta Estética'],
     content: {
@@ -277,8 +278,8 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     name: 'Cabelo & Penteados',
     badge: 'Cor, Corte & Tratamento',
     description: 'Cortes autorais, mechas, coloração, cronograma capilar, terapia capilar e penteados para eventos.',
-    recommendedTemplateId: 'editorial-bronze',
-    recommendedLookId: 'bronze-editorial',
+    recommendedTemplateId: 'atelie-retrato',
+    recommendedLookId: 'atelie-manteiga',
     keywords: ['mechas', 'loiro saudável', 'corte feminino', 'terapia capilar', 'cronograma'],
     sampleRoles: ['Hair Stylist & Colorista', 'Especialista em Mechas', 'Terapeuta Capilar'],
     content: {
@@ -333,13 +334,74 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     },
   },
 
+  barber: {
+    id: 'barber',
+    name: 'Barbearia',
+    badge: 'Corte & Barba',
+    description: 'Corte masculino, degradê, barba na navalha, sobrancelha e acabamento, com hora marcada.',
+    recommendedTemplateId: 'atelie-capa',
+    recommendedLookId: 'maison-noir',
+    keywords: ['barbearia', 'corte masculino', 'degradê', 'barba', 'navalha'],
+    sampleRoles: ['Barbeiro', 'Barbeiro & Visagista', 'Especialista em Degradê e Barba'],
+    content: {
+      hero: {
+        headline: 'Corte na régua,',
+        highlight: 'barba alinhada.',
+        subheadline: 'Escolha o serviço, veja os horários livres e marque em poucos toques, sem fila e sem esperar resposta.',
+        ctaPrimary: 'Agendar horário',
+        ctaSecondary: 'Ver cortes',
+      },
+      stats: {
+        items: [
+          { id: 'stat-b1', value: '+3.000', label: 'Cortes feitos' },
+          { id: 'stat-b2', value: '5.0', label: 'Nota dos clientes' },
+          { id: 'stat-b3', value: '8+', label: 'Anos de cadeira' },
+        ],
+      },
+      about: {
+        eyebrow: 'Sobre mim',
+        title: 'Hora marcada e',
+        highlight: 'acabamento caprichado.',
+        text: 'Corte clássico ou degradê, barba na navalha e atenção ao detalhe do começo ao fim.\n\nAqui você vê os horários livres e marca na hora que for melhor pra você, sem fila de espera.',
+        cta: 'Agendar horário',
+      },
+      services: {
+        eyebrow: 'Serviços',
+        title: 'Serviços e',
+        highlight: 'valores.',
+        subtitle: 'Escolha o serviço e veja na hora os horários livres.',
+      },
+      faq: {
+        items: [
+          {
+            id: 'faq-b1',
+            question: 'Precisa marcar horário?',
+            answer: 'Sim. O atendimento é com hora marcada, para você chegar e ser atendido sem esperar.',
+          },
+          {
+            id: 'faq-b2',
+            question: 'E se eu precisar remarcar?',
+            answer: 'Sem problema. Avise com antecedência para o horário ficar livre para outro cliente.',
+          },
+        ],
+      },
+      contact: {
+        eyebrow: 'Bora marcar?',
+        title: 'Garanta seu horário na',
+        highlight: 'minha cadeira.',
+        text: 'Escolha o dia e a hora que forem melhores pra você.',
+        cta: 'Agendar meu horário',
+      },
+    },
+  },
+
   massage_spa: {
     id: 'massage_spa',
     name: 'Massoterapia & Spa',
     badge: 'Relaxamento & Bem-Estar',
     description: 'Massagem relaxante, liberação miofascial, drenagem linfática método Renata França, ventosaterapia e spa dos pés.',
-    recommendedTemplateId: 'terracota',
-    recommendedLookId: 'spa-terracota',
+    recommendedTemplateId: 'atelie-arco',
+    recommendedLookId: 'galeria-terracota',
     keywords: ['massagem relaxante', 'liberação miofascial', 'drenagem', 'spa', 'alívio de dores'],
     sampleRoles: ['Massoterapeuta & Terapeuta Corporal', 'Especialista em Bem-Estar', 'Terapeuta Spa'],
     content: {
@@ -399,8 +461,8 @@ export const NICHE_PRESETS: Record<NicheId, NichePreset> = {
     name: 'Beleza & Autocuidado Geral',
     badge: 'Atendimento Exclusivo',
     description: 'Para maquiadoras, micropigmentadoras, depiladoras, podólogas e profissionais multidisciplinares.',
-    recommendedTemplateId: 'rose-champagne',
-    recommendedLookId: 'rose-classico',
+    recommendedTemplateId: 'atelie-arco',
+    recommendedLookId: 'galeria-rose',
     keywords: ['beleza', 'estética', 'atendimento personalizado', 'autocuidado'],
     sampleRoles: ['Profissional da Beleza', 'Especialista em Autocuidado', 'Atendimento Personalizado'],
     content: {

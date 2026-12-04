@@ -20,7 +20,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Search, Sparkles } from 'lucide-react';
 import type { SiteTheme } from '@/types/site';
 import {
-  resolvedLooks, matchLook, lookSwatch, LOOK_VIBE_LABEL,
+  resolvedLooks, matchLook, lookSwatch, isAtelieLook, LOOK_VIBE_LABEL,
   type ResolvedLook, type LookVibe,
 } from '@/lib/site/looks';
 
@@ -28,7 +28,7 @@ import {
 
 const RADIUS_PX: Record<SiteTheme['radius'], number> = { sharp: 2, soft: 8, round: 14 };
 
-function LookThumb({ resolved }: { resolved: ResolvedLook }) {
+export function LookThumb({ resolved }: { resolved: ResolvedLook }) {
   const { theme, font, template } = resolved;
   const { surface, line } = lookSwatch(theme);
   const r = RADIUS_PX[theme.radius];
@@ -158,21 +158,28 @@ export function LookPicker({
   priorityIds?: string[];
   compact?: boolean;
   /** Começa mostrando só os N primeiros (os indicados sobem antes) e um botão
-   *  para ver o catálogo inteiro — para quem está começando, 36 de uma vez
+   *  para ver a coleção inteira — para quem está começando, todos de uma vez
    *  é um muro. Sem `limit`, mostra tudo com o filtro de estilo. */
   limit?: number;
 }) {
   const [vibe, setVibe] = useState<LookVibe | 'all'>('all');
   const [expanded, setExpanded] = useState(!limit);
+  /** Os modelos de antes da Coleção Ateliê só aparecem para quem pede. */
+  const [showOld, setShowOld] = useState(false);
   const current = matchLook(templateId, theme);
+  const currentId = current?.id;
 
-  const list = useMemo(() => {
+  const { list, oldCount } = useMemo(() => {
     const all = resolvedLooks();
-    const filtered = vibe === 'all' ? all : all.filter(r => r.look.vibe === vibe);
-    if (!priorityIds?.length) return filtered;
-    const score = (r: ResolvedLook) => (priorityIds.includes(r.look.id) ? 0 : 1);
-    return [...filtered].sort((a, b) => score(a) - score(b));
-  }, [vibe, priorityIds]);
+    // Quem já usa um modelo antigo continua vendo o dela marcado.
+    const visible = showOld ? all : all.filter(r => isAtelieLook(r.look) || r.look.id === currentId);
+    const filtered = vibe === 'all' ? visible : visible.filter(r => r.look.vibe === vibe);
+    const score = (r: ResolvedLook) => (priorityIds?.includes(r.look.id) ? 0 : 1);
+    return {
+      list: priorityIds?.length ? [...filtered].sort((a, b) => score(a) - score(b)) : filtered,
+      oldCount: all.length - all.filter(r => isAtelieLook(r.look)).length,
+    };
+  }, [vibe, priorityIds, showOld, currentId]);
   const shown = expanded || !limit ? list : list.slice(0, limit);
 
   return (
@@ -276,6 +283,17 @@ export function LookPicker({
         <p className="text-[12px] text-n-500 text-center py-6">
           Nenhum modelo com esse estilo. Escolha outro filtro.
         </p>
+      )}
+
+      {expanded && oldCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowOld(v => !v)}
+          aria-expanded={showOld}
+          className="mx-auto block h-11 px-4 rounded-full text-[12px] font-semibold text-n-500 hover:text-heading transition-colors cursor-pointer"
+        >
+          {showOld ? 'Esconder os modelos antigos' : `Ver os ${oldCount} modelos antigos`}
+        </button>
       )}
     </div>
   );
