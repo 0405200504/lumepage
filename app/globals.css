@@ -2186,6 +2186,28 @@ body:has(.lp-page) {
 .booking-root {
   font-family: var(--font-sans);
   color: var(--color-ink);
+  /* A tela só rola na vertical. No iPhone, qualquer sobra de largura deixa
+     a página "andar" para os lados; `clip` corta a sobra sem virar área de
+     rolagem (com `hidden` o topo e a barra de ação deixariam de grudar). */
+  overflow-x: clip;
+}
+
+/* Campo de data no iPhone. Com a aparência nativa, o Safari do iOS troca o
+   box-sizing do campo para content-box: o `width: 100%` passa a valer só
+   para o miolo e o campo fica mais largo que o cartão, do tamanho do próprio
+   padding. Era isso que fazia a etapa "Seus dados" balançar para os lados.
+   Sem a aparência nativa ele mede como os outros campos; o seletor de data
+   do aparelho continua abrindo no toque. */
+.booking-root input.field-input:is([type='date'], [type='time'], [type='datetime-local'], [type='month']) {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.booking-root input.field-input::-webkit-date-and-time-value {
+  margin: 0;
+  text-align: left;
 }
 
 /* Cetim na cor da marca. É o tecido do hero do Início, em qualquer cor.
