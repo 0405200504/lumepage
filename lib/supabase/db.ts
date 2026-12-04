@@ -1083,8 +1083,7 @@ export const dbService = {
       const map = new Map((data || []).map((s: Service) => [s.id, s]));
       return ids.map(id => map.get(id)).filter(Boolean) as Service[];
     }
-    const all = mockDb.getServicesByProfessional('');
-    return ids.map(id => all.find(s => s.id === id)).filter(Boolean) as Service[];
+    return ids.map(id => mockDb.getServiceById(id)).filter(Boolean) as Service[];
   },
 
   // ===================== TASKS (NOTAS / TAREFAS) =====================
