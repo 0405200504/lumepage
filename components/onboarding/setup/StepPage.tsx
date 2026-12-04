@@ -3,8 +3,8 @@
 import React from 'react';
 import { LayoutTemplate, List } from 'lucide-react';
 import type { SitePageMode, SiteTheme } from '@/types/site';
-import type { NicheId } from '@/lib/site/presets';
-import { SITE_LOOKS, type ResolvedLook } from '@/lib/site/looks';
+import { NICHE_PRESETS, type NicheId } from '@/lib/site/presets';
+import { lookIdsForNiche, type ResolvedLook } from '@/lib/site/looks';
 import { LookPicker } from '@/components/site/editor/LookPicker';
 import { StepTitle } from './parts';
 
@@ -76,7 +76,7 @@ export function StepPage({
           templateId={templateId}
           theme={theme}
           onSelect={onLook}
-          priorityIds={SITE_LOOKS.filter((l) => l.niches.includes(niche)).map((l) => l.id)}
+          priorityIds={lookIdsForNiche(niche, NICHE_PRESETS[niche].recommendedLookId)}
           limit={4}
         />
       </section>

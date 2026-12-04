@@ -8,7 +8,7 @@
  * Arquivo PURO (sem React / sem servidor).
  */
 
-import { SITE_LOOKS, getLook, isAtelieLook, LOOK_VIBE_LABEL, type SiteLook } from '@/lib/site/looks';
+import { SITE_LOOKS, getLook, isAtelieLook, lookIdsForNiche, LOOK_VIBE_LABEL, type SiteLook } from '@/lib/site/looks';
 import { SITE_PALETTES, getPalette } from '@/lib/site/palettes';
 import { SITE_FONT_PAIRS } from '@/lib/site/fonts';
 import { NICHE_PRESETS, type NicheId } from '@/lib/site/presets';
@@ -38,14 +38,13 @@ function pickVaried(pool: SiteLook[], n: number): SiteLook[] {
  * desenho, com o recomendado na frente) e os "outros".
  */
 export function looksForNiche(niche: NicheId): { first: string[]; second: string[] } {
-  const rank = (l: SiteLook) => l.niches.indexOf(niche);
-  const match = ATELIE.filter((l) => rank(l) >= 0).sort((a, b) => rank(a) - rank(b));
-  const rec = match.find((l) => l.id === NICHE_PRESETS[niche]?.recommendedLookId);
-  const ordered = rec ? [rec, ...match.filter((l) => l !== rec)] : match;
+  // A mesma ordem da escolha de modelo das telas: o recomendado, depois um de
+  // cada desenho, depois o resto da área.
+  const ordered = lookIdsForNiche(niche, NICHE_PRESETS[niche]?.recommendedLookId).map((id) => getLook(id)!);
 
-  const first = pickVaried(ordered, 4);
-  const own = ordered.filter((l) => !first.includes(l));
-  const others = ATELIE.filter((l) => rank(l) < 0);
+  const first = ordered.slice(0, 4);
+  const own = ordered.slice(4);
+  const others = ATELIE.filter((l) => !l.niches.includes(niche));
   // Área com poucos modelos próprios: completa a primeira leva com os demais.
   while (first.length < 4 && others.length) first.push(others.shift()!);
   // Segunda leva: o que sobrou da área e, só então, um pouco de cada desenho.

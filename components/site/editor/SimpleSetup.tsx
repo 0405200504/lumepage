@@ -22,9 +22,9 @@ import {
   LayoutTemplate, List, Instagram, AlertTriangle,
 } from 'lucide-react';
 import type { SiteConfig, SitePageMode, SiteTheme } from '@/types/site';
-import { NICHE_LIST, type NicheId } from '@/lib/site/presets';
+import { NICHE_LIST, NICHE_PRESETS, type NicheId } from '@/lib/site/presets';
 import { applyPageEdits, buildQuickSite, emptyPageEdits } from '@/lib/site/quick-build';
-import { getLook, resolveLook, SITE_LOOKS, type ResolvedLook } from '@/lib/site/looks';
+import { getLook, lookIdsForNiche, resolveLook, type ResolvedLook } from '@/lib/site/looks';
 import { LookPicker } from './LookPicker';
 import { EssentialsForm, type EssentialsValue } from './EssentialsForm';
 import { NicheIcon } from '@/components/ui/BeautyIcons';
@@ -298,7 +298,7 @@ export function SimpleSetup({
             <LookPicker
               templateId={activeTemplateId}
               theme={activeTheme}
-              priorityIds={SITE_LOOKS.filter(l => niche && l.niches.includes(niche)).map(l => l.id)}
+              priorityIds={niche ? lookIdsForNiche(niche, NICHE_PRESETS[niche].recommendedLookId) : []}
               onSelect={r => { setLook(r); setLookPicked(true); }}
             />
           </div>

@@ -492,6 +492,26 @@ export function isAtelieLook(look: SiteLook): boolean {
   return look.templateId.startsWith('atelie-');
 }
 
+/**
+ * Os modelos indicados para uma área, na ordem em que aparecem na escolha: o
+ * recomendado da área primeiro (`firstId`), depois um de cada desenho (quem vê
+ * só os 4 primeiros vê 4 jeitos diferentes de página) e, por fim, os demais.
+ * Só a Coleção Ateliê entra como "indicado".
+ */
+export function lookIdsForNiche(niche: NicheId, firstId?: string): string[] {
+  // Dentro da área, vem antes o modelo que a cita mais cedo em `niches`.
+  // "general" fica no fim de quase toda lista: para ela vale a ordem da coleção.
+  const rank = (l: SiteLook) => (niche === 'general' ? 0 : l.niches.indexOf(niche));
+  const pool = SITE_LOOKS
+    .filter((l) => isAtelieLook(l) && l.niches.includes(niche))
+    .sort((a, b) => rank(a) - rank(b));
+  const first = pool.find((l) => l.id === firstId);
+  const ordered = first ? [first, ...pool.filter((l) => l !== first)] : pool;
+  const head: SiteLook[] = [];
+  for (const l of ordered) if (!head.some((h) => h.templateId === l.templateId)) head.push(l);
+  return [...head, ...ordered.filter((l) => !head.includes(l))].map((l) => l.id);
+}
+
 export function getLook(id: string | null | undefined): SiteLook | undefined {
   return SITE_LOOKS.find(l => l.id === id);
 }

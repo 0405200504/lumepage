@@ -174,7 +174,8 @@ export function LookPicker({
     // Quem já usa um modelo antigo continua vendo o dela marcado.
     const visible = showOld ? all : all.filter(r => isAtelieLook(r.look) || r.look.id === currentId);
     const filtered = vibe === 'all' ? visible : visible.filter(r => r.look.vibe === vibe);
-    const score = (r: ResolvedLook) => (priorityIds?.includes(r.look.id) ? 0 : 1);
+    // Os indicados sobem na ordem em que vieram (o recomendado da área é o 1º).
+    const score = (r: ResolvedLook) => { const i = priorityIds?.indexOf(r.look.id) ?? -1; return i < 0 ? Number.MAX_SAFE_INTEGER : i; };
     return {
       list: priorityIds?.length ? [...filtered].sort((a, b) => score(a) - score(b)) : filtered,
       oldCount: all.length - all.filter(r => isAtelieLook(r.look)).length,
