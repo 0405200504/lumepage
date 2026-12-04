@@ -97,6 +97,22 @@ export interface SetupWizardProps {
   seed: { photoUrl: string; instagram: string; city: string; address: string; email: string; logoUrl: string };
   /** Veio de um atalho (`/comecar?passo=…`): só aquele pedaço, depois volta ao painel. */
   single?: SingleEntry | null;
+  /**
+   * "Montar com a Ana". Presente = a boas-vindas oferece a escolha entre a
+   * conversa e as telas; quem desenha a conversa é quem passou a função
+   * (components/onboarding/ana). Ausente = só o caminho das telas.
+   */
+  renderAna?: (host: AnaHost) => React.ReactNode;
+}
+
+/** O que a conversa com a Ana recebe da configuração guiada. */
+export interface AnaHost {
+  /** Volta para a escolha (o "voltar" do topo e o do celular). */
+  onExit: () => void;
+  /** "Fazer depois": vai para o painel sem terminar. */
+  onSkip: () => void;
+  /** Terminou: marca a configuração como concluída e vai para o painel. */
+  onFinish: () => void;
 }
 
 
@@ -131,6 +147,7 @@ const GROUP_OF: Partial<Record<StepId, string>> = {
 export function SetupWizard(props: SetupWizardProps) {
   const {
     professionalId, baseUrl, needsProfile, rules, whatsappConnected, isDemo, single, primaryColor, existingSiteStatus, seed,
+    renderAna,
   } = props;
   const router = useRouter();
   const { success } = useToast();
@@ -197,6 +214,8 @@ export function SetupWizard(props: SetupWizardProps) {
     setEdits((cur) => ({ ...cur, ...(typeof p === 'function' ? p(cur) : p) }));
   }, []);
 
+  /** Escolheu montar conversando com a Ana (ver `renderAna`). */
+  const [withAna, setWithAna] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -247,6 +266,8 @@ export function SetupWizard(props: SetupWizardProps) {
 
   useEffect(() => {
     const onPop = (e: PopStateEvent) => {
+      // O "voltar" do celular dentro da conversa com a Ana volta para a escolha.
+      setWithAna(!!e.state?.setupAna);
       const s = (e.state?.setupStep ?? null) as StepId | null;
       if (s && flow.includes(s) && s !== 'pronto') {
         depth.current = Math.max(0, depth.current - 1);
@@ -472,6 +493,15 @@ export function SetupWizard(props: SetupWizardProps) {
 
   if (!ready) return <div className="min-h-dvh bg-bg" />;
 
+  // ── Montar com a Ana ──────────────────────────────────────────────────────
+  if (withAna && renderAna) {
+    return <>{renderAna({
+      onExit: () => history.back(),
+      onSkip: skipAll,
+      onFinish: () => { conclude(); toPanel(); },
+    })}</>;
+  }
+
   // ── Telas cheias ──────────────────────────────────────────────────────────
   if (step === 'inicio') {
     const items = [
@@ -487,6 +517,13 @@ export function SetupWizard(props: SetupWizardProps) {
         firstName={(props.name || '').split(' ')[0]}
         items={items}
         onStart={() => goTo(flow[1])}
+        // Conta do Google sem os dados básicos começa pelas telas: o
+        // cadastro do nome e do WhatsApp não é conversa.
+        onStartAna={renderAna && !needsProfile ? () => {
+          history.pushState({ setupStep: 'inicio', setupAna: true }, '');
+          setWithAna(true);
+          window.scrollTo({ top: 0 });
+        } : null}
         onSkip={needsProfile ? null : skipAll}
       />
     );
