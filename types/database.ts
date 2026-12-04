@@ -116,6 +116,7 @@ export interface Setting {
   requires_deposit?: boolean; // exige sinal/antecipação (opcional — requer migração v2)
   deposit_instructions?: string | null; // instruções de sinal exibidas no agendamento
   booking_theme?: string | null; // tema decorativo do popup (sparkles/stars/flowers/hearts/none)
+  booking_font?: string | null; // dupla de letras da tela de agendamento (lib/booking/fonts.ts) — requer migração v50
   public_slots_limit?: number; // 0/undefined = mostrar todos; N = mostrar até N horários por dia na página pública (requer migração v7)
   created_at: string;
   updated_at: string;

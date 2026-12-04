@@ -142,6 +142,7 @@
 
   --color-accent:           var(--color-wine-700);  /* primário */
   --color-accent-hover:     var(--color-wine-800);
+  --color-on-accent:        var(--color-n-0);       /* texto e ícone sobre o primário */
   --color-accent-link:      var(--color-wine-600);
   --color-accent-soft:      var(--color-wine-50);   /* fundo de estado ativo */
   --color-accent-soft-border: var(--color-wine-100);

@@ -2164,3 +2164,104 @@ body:has(.lp-page) {
   }
   .wa-lightbox-close:hover { background: rgba(255,255,255,.22); }
 }
+
+
+/* =========================================================
+   AGENDAMENTO PÚBLICO
+   ---------------------------------------------------------
+   /agendar/<slug>, o popup da Minha Página e o widget embutido.
+
+   A cor e a letra são da PROFISSIONAL: `bookingColorVars()` e
+   `bookingFontVars()` (lib/booking) redefinem, na casca da tela,
+   as mesmas variáveis que o resto do produto lê — a escala
+   `--color-wine-*`, os aliases `--color-accent*`, `--font-display`
+   e `--font-sans`. Por isso nenhuma regra aqui cita cor: tudo o
+   que está dentro da casca troca sozinho.
+   ========================================================= */
+@layer components {
+
+/* A casca precisa REAPLICAR a família: `font-family` é herdado já
+   resolvido do <body>, então redefinir `--font-sans` sem isto não
+   mudaria nada. */
+.booking-root {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+}
+
+/* Cetim na cor da marca. É o tecido do hero do Início, em qualquer cor.
+
+   A foto original virou dois mapas em cinza: `cetim-meio` leva da sombra
+   ao corpo do tecido e `cetim-brilho`, do corpo ao brilho. Cada camada
+   multiplica o mapa por uma tinta e soma em "screen" sobre o que está
+   embaixo — a conta (lib/booking/color.ts) faz o resultado bater, pixel a
+   pixel, com um mapa de gradiente de três paradas. Sem as variáveis (fora
+   de uma casca de agendamento), cai no vinho do produto. */
+.surface-cetim {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: var(--cetim-sombra, #210105);
+  color: var(--cetim-tinta, #fff);
+}
+.surface-cetim::before,
+.surface-cetim::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-blend-mode: multiply;
+  mix-blend-mode: screen;
+}
+.surface-cetim::before {
+  background-image:
+    linear-gradient(var(--cetim-meio, #7B172C), var(--cetim-meio, #7B172C)),
+    url('/textures/cetim-meio.webp');
+}
+.surface-cetim::after {
+  background-image:
+    linear-gradient(var(--cetim-brilho, #893B37), var(--cetim-brilho, #893B37)),
+    url('/textures/cetim-brilho.webp');
+}
+/* Foco sobre o tecido: o anel acompanha a cor do texto, senão some. */
+.surface-cetim :focus-visible { outline-color: currentColor; }
+
+/* Títulos e números: a família, o peso e o ajuste óptico vêm da dupla de
+   letras escolhida (serifa de vitrine só existe em 400; grotesca pede 700). */
+.bk-title {
+  font-family: var(--font-display);
+  font-weight: var(--bk-title-weight, 700);
+  letter-spacing: var(--bk-title-tracking, -0.025em);
+  font-feature-settings: 'lnum' 1;
+}
+.bk-brand { font-size: calc(1.5rem * var(--bk-title-scale, 1)); line-height: 1.12; }
+.bk-brand-sm { font-size: calc(1.0625rem * var(--bk-title-scale, 1)); line-height: 1.2; }
+.bk-step { font-size: calc(1.25rem * var(--bk-title-scale, 1)); line-height: 1.2; }
+.bk-price { font-size: calc(1.0625rem * var(--bk-title-scale, 1)); line-height: 1.2; font-variant-numeric: lining-nums tabular-nums; }
+.bk-total { font-size: calc(2.25rem * var(--bk-title-scale, 1)); line-height: 1; font-variant-numeric: lining-nums tabular-nums; }
+@media (min-width: 64rem) {
+  .bk-brand { font-size: calc(1.875rem * var(--bk-title-scale, 1)); }
+  .bk-step { font-size: calc(1.5rem * var(--bk-title-scale, 1)); }
+}
+/* No celular, depois da primeira etapa, o nome encolhe junto com o tecido. */
+@media (max-width: 63.99rem) {
+  .bk-brand[data-compact] { font-size: calc(1.0625rem * var(--bk-title-scale, 1)); line-height: 1.2; }
+}
+
+/* Disco de vidro sobre o tecido (foto, iniciais, fechar). */
+.bk-glass {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+}
+@media (hover: hover) and (pointer: fine) {
+  a.bk-glass:hover,
+  button.bk-glass:hover { background: color-mix(in srgb, currentColor 22%, transparent); }
+}
+
+/* Troca de etapa: o conteúdo sobe 8px e aparece. Uma vez, sem laço. */
+.bk-enter { animation: fade-up var(--dur-base) var(--ease-out) backwards; }
+
+}

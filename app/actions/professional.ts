@@ -18,6 +18,7 @@ import { resolvePlan } from '@/lib/subscription/entitlements';
 import { slugLivre } from '@/lib/auth/onboarding';
 import { normalizeWhatsapp } from '@/lib/whatsapp';
 import { validateSlug } from '@/lib/site/slug';
+import { normalizeBookingFont } from '@/lib/booking/fonts';
 
 /**
  * Valida se a sessão atual é do profissional dono da informação ou do Super Admin.
@@ -92,8 +93,11 @@ export async function updateSettingsAction(professionalId: string, data: Partial
       return { success: false, error: 'Não autorizado.' };
     }
 
+    // A letra do agendamento só aceita um id da lista (lib/booking/fonts.ts).
+    const clean = 'booking_font' in data ? { ...data, booking_font: normalizeBookingFont(data.booking_font) } : data;
+
     const result = await dbService.upsertSettings({
-      ...data,
+      ...clean,
       professional_id: professionalId
     });
 

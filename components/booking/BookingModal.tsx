@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Sparkles } from 'lucide-react';
 import { getBookingData } from '@/app/actions/booking';
 import { Professional, Service, Setting } from '@/types/database';
 import { BookingFlow } from './BookingFlow';
@@ -65,56 +64,27 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       />
 
       {/* Modal Container */}
-      <div 
-        className={`bg-white w-full sm:max-w-[540px] flex flex-col relative z-10 overflow-hidden shadow-2xl transition-ui duration-300 border border-n-100
+      <div
+        className={`bg-surface w-full sm:max-w-[540px] flex flex-col relative z-10 overflow-hidden shadow-[var(--shadow-lg)] transition-ui duration-300
           ${/* Mobile: Bottom Sheet | Desktop: Centralizado */ ''}
-          absolute bottom-0 rounded-t-[32px] max-h-[92vh] animate-slide-up
-          sm:relative sm:bottom-auto sm:rounded-[32px] sm:max-h-[85vh] sm:animate-scale-in`
+          absolute bottom-0 rounded-t-hero max-h-[92vh] animate-slide-up
+          sm:relative sm:bottom-auto sm:rounded-hero sm:max-h-[85vh] sm:animate-scale-in`
         }
       >
-        
-        {/* Barra de Arrastar/Indicador visual no Mobile */}
-        <div className="flex justify-center py-2.5 sm:hidden">
-          <div className="w-12 h-1 bg-n-200 rounded-full" />
-        </div>
-
-        {/* Cabeçalho do Modal com botão fechar */}
-        <div className="flex items-center justify-between px-6 pt-4 pb-2 border-b border-n-100 sm:pt-6">
-          <div className="flex items-center gap-2">
-            <div className="h-2 w-2 rounded-full bg-wine-700 animate-pulse" />
-            <span className="text-caption font-extrabold text-wine-700 uppercase tracking-widest">
-              Agendamento Online Lume
-            </span>
-          </div>
-          
-          <button 
-            onClick={onClose}
-            className="p-2 hover:bg-n-50 text-n-400 hover:text-wine-700 rounded-full transition-colors cursor-pointer"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Corpo do Modal */}
+        {/* Corpo do Modal. O cabeçalho é o do próprio fluxo (o tecido na cor
+            da profissional), com o "fechar" por cima. */}
         <div className="flex-1 overflow-y-auto min-h-[300px]">
           {isLoading ? (
-            // Skeleton Loader Premium
-            <div className="p-6 md:p-8 space-y-6">
-              <div className="flex items-center gap-4">
-                <div className="h-16 w-16 bg-n-100 rounded-2xl animate-pulse" />
-                <div className="space-y-2 flex-1">
-                  <div className="h-5 bg-n-100 rounded-md w-1/2 animate-pulse" />
-                  <div className="h-3.5 bg-n-100 rounded-md w-3/4 animate-pulse" />
-                </div>
-              </div>
-              <div className="pt-4 space-y-3">
-                <div className="h-12 bg-n-50 rounded-2xl animate-pulse w-full" />
-                <div className="h-12 bg-n-50 rounded-2xl animate-pulse w-full" />
-                <div className="h-12 bg-n-50 rounded-2xl animate-pulse w-full" />
+            <div className="p-3" aria-label="Carregando o agendamento">
+              <div className="skeleton h-[4.75rem] rounded-[1.5rem]" />
+              <div className="space-y-2.5 p-2 pt-6">
+                <div className="skeleton h-5 w-1/2 rounded-chip" />
+                <div className="skeleton h-[4.5rem] rounded-2xl" />
+                <div className="skeleton h-[4.5rem] rounded-2xl" />
+                <div className="skeleton h-[4.5rem] rounded-2xl" />
               </div>
             </div>
           ) : professional && services ? (
-            // Fluxo de agendamento incorporado (isEmbed=true desabilita o header gigante redundante)
             <BookingFlow
               professional={professional}
               services={services}
@@ -122,13 +92,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               isEmbed={true}
               initialServiceIds={initialServiceIds}
               onSuccessClose={onClose}
+              onClose={onClose}
               onAnalyticsEvent={(event, data) => {
                 console.log(`[ANALYTICS] Evento disparado: ${event}`, data);
               }}
             />
           ) : (
-            <div className="p-12 text-center text-xs text-n-400">
-              Falha ao carregar os dados.
+            <div className="p-12 text-center text-body-sm text-muted">
+              Não foi possível carregar o agendamento.
             </div>
           )}
         </div>

@@ -506,7 +506,7 @@ export const dbService = {
       // seu próprio comando best-effort. Assim, se UMA coluna não existir no banco (migração
       // pendente), ela apenas não persiste e avisa no log — sem derrubar o salvamento das
       // demais nem retornar erro para a profissional.
-      const { requires_deposit, deposit_instructions, booking_theme, public_slots_limit, ...core } = data as Partial<Setting> & { professional_id: string };
+      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, ...core } = data as Partial<Setting> & { professional_id: string };
       const { data: result, error } = await getDb()
         .from('settings')
         .upsert(core, { onConflict: 'professional_id' })
@@ -519,6 +519,7 @@ export const dbService = {
         { key: 'requires_deposit', value: requires_deposit, migration: 'migration_v2.sql' },
         { key: 'deposit_instructions', value: deposit_instructions, migration: 'migration_v2.sql' },
         { key: 'booking_theme', value: booking_theme, migration: 'migration_v4.sql' },
+        { key: 'booking_font', value: booking_font, migration: 'migration_v50_booking_font.sql' },
         { key: 'public_slots_limit', value: public_slots_limit, migration: 'migration_v7.sql' },
       ];
       for (const { key, value, migration } of optional) {

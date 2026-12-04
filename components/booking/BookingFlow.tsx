@@ -1,26 +1,66 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Professional, Service, Setting } from '@/types/database';
-import { 
-  Calendar as CalendarIcon, Clock, User, MessageSquare,
-  ChevronRight, ArrowLeft, Check, MessageCircle, CheckCircle2, AlertTriangle, Wallet
-} from 'lucide-react';
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, MapPin, MessageCircle, X } from 'lucide-react';
 import { getSlotsForServicesAction, createAppointmentAction, getDaysAvailabilityAction } from '@/app/actions/booking';
 import { addToWaitlistAction } from '@/app/actions/waitlist';
 import { sumDurationMinutes, sumPriceCents, formatServiceNames } from '@/lib/appointments/services';
+import { bookingColorVars } from '@/lib/booking/color';
+import { bookingFontVars, getBookingFont } from '@/lib/booking/fonts';
 import { useToast } from '../ui/Toast';
-import { BookingDecor } from './BookingDecor';
+import { Field } from '../ui/Field';
+import { Modal } from '../ui/Modal';
+import { Portal } from '../ui/Portal';
 import TurnstileWidget, { turnstileConfigured } from './TurnstileWidget';
 
 const PAYMENT_METHODS = ['PIX', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Não sei ainda'];
+
+/** 1 = serviços, 2 = dia e horário, 3 = dados, 4 = revisão, 5 = pronto. */
+const STEPS = [
+  { title: 'Escolha os serviços', hint: 'Você pode marcar mais de um para o mesmo horário.' },
+  { title: 'Escolha o dia e o horário', hint: '' },
+  { title: 'Seus dados', hint: 'Para confirmar o horário e falar com você pelo WhatsApp.' },
+  { title: 'Confira e confirme', hint: '' },
+] as const;
+
+const WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const WEEKDAYS_FULL = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+
+/* Botões da tela. Mesma geometria do <Button> do produto (pílula), mas lendo
+   os papéis da cor — `accent` e `on-accent` —, porque aqui a cor é a da
+   profissional e pode ser clara, com texto escuro por cima. */
+const PILL =
+  'inline-flex items-center justify-center gap-2 h-12 rounded-full text-body-sm font-semibold tracking-[-0.01em] select-none transition-ui active:scale-[0.97] disabled:opacity-45 disabled:pointer-events-none cursor-pointer';
+const PILL_PRIMARY = `${PILL} px-6 bg-accent text-on-accent shadow-[var(--shadow-wine)] hover:bg-accent-hover`;
+const PILL_SECONDARY = `${PILL} px-5 bg-surface text-heading ring-1 ring-inset ring-line-strong/70 hover:bg-n-25`;
+const PILL_GHOST = `${PILL} px-4 text-muted hover:bg-surface-2 hover:text-heading`;
+const DISC =
+  'grid h-11 w-11 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-full bg-surface-2 text-ink transition-ui hover:bg-surface-3 disabled:opacity-40 disabled:pointer-events-none cursor-pointer';
+
+const formatPrice = (cents: number) =>
+  new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
+
+const formatDuration = (minutes: number) => {
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return `${Math.floor(minutes / 60)}h${rest ? ` ${rest}` : ''}`;
+};
+
+const asDate = (dateStr: string) => new Date(`${dateStr}T12:00:00`);
+const dateLong = (dateStr: string) =>
+  asDate(dateStr).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+const hhmm = (time: string) => time.substring(0, 5);
 
 interface BookingFlowProps {
   professional: Professional;
   services: Service[];
   settings: Setting | null;
+  /** Dentro do popup da Minha Página ou do widget: sem a coluna do tecido, com o cabeçalho compacto. */
   isEmbed?: boolean;
   onSuccessClose?: () => void;
+  /** Mostra o "fechar" sobre o cabeçalho (popup). */
+  onClose?: () => void;
   onAnalyticsEvent?: (eventName: string, data?: any) => void;
   /** Serviços já marcados ao abrir (ex.: a cliente clicou em "Agendar" num
    *  serviço específico na página pública). Opcional — sem isto o fluxo abre
@@ -34,14 +74,14 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   settings,
   isEmbed = false,
   onSuccessClose,
+  onClose,
   onAnalyticsEvent,
   initialServiceIds
 }) => {
   const { success, error } = useToast();
-  
-  // Etapa Atual: 1 = Serviços, 2 = Data, 3 = Horário, 4 = Identificação, 5 = Revisão, 6 = Sucesso
+
   const [step, setStep] = useState(1);
-  
+
   // Seleções (multi-serviço)
   const [selectedServices, setSelectedServices] = useState<Service[]>(
     () => (initialServiceIds?.length ? services.filter(s => initialServiceIds.includes(s.id)) : []),
@@ -52,19 +92,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const totalDuration = sumDurationMinutes(selectedServices);
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedTime, setSelectedTime] = useState<string>('');
-  
+  /** Mês aberto no calendário quando a cliente navega; vazio = acompanha o dia escolhido. */
+  const [viewMonth, setViewMonth] = useState<string>('');
+
   // Formulário do Cliente
   const [clientName, setClientName] = useState('');
   const [clientWhatsapp, setClientWhatsapp] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientBirthday, setClientBirthday] = useState('');
   const [notes, setNotes] = useState('');
-  
+
   // Estado de Slots e Carregamento
   const [slots, setSlots] = useState<{ time: string; isAvailable: boolean }[]>([]);
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [createdAppointmentId, setCreatedAppointmentId] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Forma de pagamento
@@ -86,7 +127,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const openWaitlist = () => {
     setWlName(clientName || '');
     setWlPhone(clientWhatsapp || '');
-    setWlPeriod(selectedDate ? new Date(`${selectedDate}T12:00:00`).toLocaleDateString('pt-BR') : '');
+    setWlPeriod(selectedDate ? asDate(selectedDate).toLocaleDateString('pt-BR') : '');
     setWlPref(''); setWlNotes(''); setWaitlistSent(false);
     setShowWaitlist(true);
   };
@@ -118,12 +159,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     }
   };
 
-  // Cores personalizadas do profissional
-  const primaryColor = professional.primary_color || '#6B1525';
-  const secondaryColor = professional.secondary_color || '#eccbd2';
+  // A cor e a letra da profissional: variáveis que recolorem tudo o que está
+  // dentro da casca (ver lib/booking/color.ts e lib/booking/fonts.ts).
+  const font = getBookingFont(settings?.booking_font);
+  const theme = useMemo(
+    () => ({ ...bookingColorVars(professional.primary_color), ...bookingFontVars(settings?.booking_font) }) as React.CSSProperties,
+    [professional.primary_color, settings?.booking_font],
+  );
 
-  // Gerar os próximos 15 dias para seleção
-  const [availableDays, setAvailableDays] = useState<{ dateStr: string; label: string; weekdayLabel: string; monthLabel: string }[]>([]);
+  // Dias que a cliente pode escolher (de hoje até a antecedência máxima)
+  const [availableDays, setAvailableDays] = useState<{ dateStr: string }[]>([]);
 
   // Disparar evento de abertura do fluxo
   useEffect(() => {
@@ -134,9 +179,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
 
   useEffect(() => {
     const days = [];
-    // Respeita a antecedência máxima configurada pela profissional (antes ficava
-    // travado em 15 dias, ignorando o ajuste). Teto de segurança de 365 dias para
-    // não gerar uma lista infinita por engano.
+    // Respeita a antecedência máxima configurada pela profissional. Teto de
+    // segurança de 365 dias para não gerar uma lista infinita por engano.
     const maxDays = Math.min(settings?.max_days_ahead || 30, 365);
     const today = new Date();
 
@@ -147,20 +191,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
       const year = current.getFullYear();
       const month = (current.getMonth() + 1).toString().padStart(2, '0');
       const day = current.getDate().toString().padStart(2, '0');
-      const dateStr = `${year}-${month}-${day}`;
-
-      const label = current.getDate().toString();
-      const weekdayLabel = current.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', '').substring(0, 3);
-      // Rótulo do mês (capitalizado) para agrupar a lista quando há muitos dias.
-      const rawMonth = current.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
-      const monthLabel = rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1);
-
-      days.push({ dateStr, label, weekdayLabel, monthLabel });
+      days.push({ dateStr: `${year}-${month}-${day}` });
     }
     setAvailableDays(days);
   }, [settings]);
 
-  // Datas SEM horário livre (para riscar na lista). Recalculado quando muda a
+  // Datas SEM horário livre (apagadas no calendário). Recalculado quando muda a
   // seleção de serviços (a duração afeta a disponibilidade) ou a lista de dias.
   const [unavailableDays, setUnavailableDays] = useState<Set<string>>(new Set());
 
@@ -183,23 +219,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           if (!hasSlot) closed.add(dateStr);
         }
         setUnavailableDays(closed);
-      } catch { /* silencioso: em erro, nenhum dia é riscado */ }
+      } catch { /* silencioso: em erro, nenhum dia é apagado */ }
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [availableDays, selectedServices.map(s => s.id).join(','), professional.id]);
-
-  // Agrupa os dias por mês (a lista já vem em ordem cronológica) para renderizar
-  // com cabeçalho de mês — essencial quando a antecedência é longa (ex.: 300 dias).
-  const groupedDays = React.useMemo(() => {
-    const groups: { monthLabel: string; days: typeof availableDays }[] = [];
-    for (const day of availableDays) {
-      const last = groups[groups.length - 1];
-      if (last && last.monthLabel === day.monthLabel) last.days.push(day);
-      else groups.push({ monthLabel: day.monthLabel, days: [day] });
-    }
-    return groups;
-  }, [availableDays]);
 
   // Carregar slots quando mudar de data (usa a soma das durações dos serviços escolhidos)
   useEffect(() => {
@@ -260,10 +284,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
 
   const handleSelectDate = (dateStr: string) => {
     setSelectedDate(dateStr);
+    setViewMonth('');
     if (onAnalyticsEvent) {
       onAnalyticsEvent('date_selected', { date: dateStr });
     }
-    setStep(3);
   };
 
   const handleSelectTime = (time: string) => {
@@ -271,7 +295,14 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     if (onAnalyticsEvent) {
       onAnalyticsEvent('time_selected', { time });
     }
-    setStep(4);
+  };
+
+  const continueFromSchedule = () => {
+    if (!selectedDate || !selectedTime) {
+      error('Escolha um horário', 'Toque em um dia e em um horário livre para continuar.');
+      return;
+    }
+    setStep(3);
   };
 
   const handleClientDetailsSubmit = (e: React.FormEvent) => {
@@ -283,14 +314,14 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     // Validar WhatsApp básico (apenas dígitos, mínimo de 10)
     const rawWhatsapp = clientWhatsapp.replace(/\D/g, '');
     if (rawWhatsapp.length < 10) {
-      error('WhatsApp Inválido', 'Por favor, informe o WhatsApp com o DDD.');
+      error('WhatsApp inválido', 'Informe o WhatsApp com o DDD.');
       return;
     }
 
     if (onAnalyticsEvent) {
       onAnalyticsEvent('booking_submitted', { name: clientName, email: clientEmail });
     }
-    setStep(5);
+    setStep(4);
   };
 
   // Confirmar e criar agendamento no Supabase
@@ -319,7 +350,6 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
       });
 
       if (res.success && res.appointmentId) {
-        setCreatedAppointmentId(res.appointmentId);
         if (onAnalyticsEvent) {
           onAnalyticsEvent('booking_completed', { appointment_id: res.appointmentId });
         }
@@ -330,7 +360,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
             '*'
           );
         }
-        setStep(6);
+        setStep(5);
       } else {
         setSubmitError(res.error || 'Este horário acabou de ser reservado por outra pessoa.');
         if (onAnalyticsEvent) {
@@ -347,638 +377,658 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     }
   };
 
-  // Formatar preço
-  const formatPrice = (cents: number) => {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
-  };
-
   // Link do WhatsApp na tela de sucesso
   const getWhatsAppLink = () => {
     if (!selectedService || !selectedDate || !selectedTime) return '#';
-    const dateObj = new Date(`${selectedDate}T12:00:00`);
-    const formattedDate = dateObj.toLocaleDateString('pt-BR');
-    const message = `Oi, ${professional.name}! Acabei de solicitar um agendamento de ${servicesLabel} para o dia ${formattedDate} às ${selectedTime.substring(0, 5)} pelo Lume Agenda.`;
+    const formattedDate = asDate(selectedDate).toLocaleDateString('pt-BR');
+    const message = `Oi, ${professional.name}! Acabei de solicitar um agendamento de ${servicesLabel} para o dia ${formattedDate} às ${hhmm(selectedTime)} pelo Lume Agenda.`;
     const cleanPhone = professional.whatsapp.replace(/\D/g, '') || '';
     return `https://wa.me/55${cleanPhone}?text=${encodeURIComponent(message)}`;
   };
 
+  // ── Calendário ───────────────────────────────────────────────────────────
+  const dayKeys = useMemo(() => new Set(availableDays.map(d => d.dateStr)), [availableDays]);
+  const months = useMemo(() => Array.from(new Set(availableDays.map(d => d.dateStr.slice(0, 7)))), [availableDays]);
+  const month = viewMonth || selectedDate.slice(0, 7) || months[0] || '';
+  const monthIndex = months.indexOf(month);
+  const today = availableDays[0]?.dateStr;
+
+  const monthCells = useMemo(() => {
+    if (!month) return [];
+    const [y, m] = month.split('-').map(Number);
+    const lead = new Date(y, m - 1, 1).getDay();
+    const count = new Date(y, m, 0).getDate();
+    const cells: (string | null)[] = Array.from({ length: lead }, () => null);
+    for (let d = 1; d <= count; d++) cells.push(`${month}-${String(d).padStart(2, '0')}`);
+    return cells;
+  }, [month]);
+
+  const monthLabel = useMemo(() => {
+    if (!month) return '';
+    const [y, m] = month.split('-').map(Number);
+    const raw = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  }, [month]);
+
+  // Só os horários livres aparecem: o ocupado não ajuda a cliente a escolher.
+  const freeSlots = slots.filter(s => s.isAvailable);
+  const slotGroups = [
+    { label: 'Manhã', items: freeSlots.filter(s => s.time < '12:00') },
+    { label: 'Tarde', items: freeSlots.filter(s => s.time >= '12:00' && s.time < '18:00') },
+    { label: 'Noite', items: freeSlots.filter(s => s.time >= '18:00') },
+  ].filter(g => g.items.length > 0);
+  const hasFreeSlot = freeSlots.length > 0;
+
+  // ── Casca ────────────────────────────────────────────────────────────────
+  const page = !isEmbed;
+  const done = step === 5;
+  const showPrice = !!settings?.show_price_public;
+  const photo = professional.logo_url || professional.profile_image_url;
+  const bio = professional.public_bio || professional.description;
+  const place = [professional.address, [professional.city, professional.state].filter(Boolean).join(' - ')].filter(Boolean).join(' · ');
+  /** No celular o tecido encolhe depois da primeira etapa: o assunto passa a ser a escolha. */
+  const compact = isEmbed || step > 1;
+
+  // A cada troca de etapa, o topo do cartão volta para a vista (a lista de
+  // serviços pode ter deixado a cliente lá embaixo).
+  const cardRef = useRef<HTMLElement>(null);
+  const firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) { firstStep.current = false; return; }
+    const el = cardRef.current;
+    if (el && el.getBoundingClientRect().top < 0) el.scrollIntoView({ block: 'start' });
+  }, [step]);
+
+  const summary = selectedServices.length > 0 && (
+    <dl className="mt-4 space-y-4">
+      <div>
+        <dt className="text-caption opacity-70">{selectedServices.length > 1 ? 'Serviços' : 'Serviço'}</dt>
+        <dd className="mt-0.5 text-body-sm font-medium">{servicesLabel}</dd>
+      </div>
+      {selectedDate && selectedTime && (
+        <div>
+          <dt className="text-caption opacity-70">Dia e horário</dt>
+          <dd className="mt-0.5 text-body-sm font-medium first-letter:uppercase">{dateLong(selectedDate)}, às {hhmm(selectedTime)}</dd>
+        </div>
+      )}
+      <div>
+        <dt className="text-caption opacity-70">{showPrice ? 'Total' : 'Duração'}</dt>
+        <dd className="bk-title bk-total mt-1.5">{showPrice ? formatPrice(totalCents) : formatDuration(totalDuration)}</dd>
+        {showPrice && <dd className="mt-1.5 text-caption opacity-70">{formatDuration(totalDuration)} de atendimento</dd>}
+      </div>
+    </dl>
+  );
+
   return (
     <div
-      className="w-full flex flex-col h-full select-none"
-      style={{ ['--brand' as string]: primaryColor, ['--brand-2' as string]: secondaryColor } as React.CSSProperties}
+      className={`booking-root w-full select-none ${page
+        ? 'mx-auto max-w-[1080px] px-3 pt-3 pb-3 sm:px-6 sm:pt-6 sm:pb-6 lg:grid lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)] lg:items-start lg:gap-6 lg:px-8 lg:py-10'
+        : 'flex min-h-full flex-col bg-surface'}`}
+      style={theme}
     >
-      {/* Cabeçalho Público da Profissional (compacto quando embutido no popup) */}
-      {step !== 6 && (
-        <div
-          className={`text-white flex flex-col items-center text-center relative overflow-hidden bg-[var(--brand)] ${isEmbed ? 'p-4' : 'p-6'}`}
-        >
-          {/* Elementos decorativos delicados (tema escolhido pela profissional) */}
-          <BookingDecor theme={settings?.booking_theme} color={secondaryColor} />
+      {font.href && <link rel="stylesheet" href={font.href} />}
 
+      {/* O tecido: quem é a profissional e, no computador, o resumo do que já foi escolhido. */}
+      <header
+        className={`surface-cetim ${page
+          ? 'rounded-hero shadow-[var(--shadow-md)] lg:sticky lg:top-10 lg:flex lg:min-h-[min(calc(100dvh-5rem),50rem)] lg:flex-col'
+          : 'm-3 mb-0 rounded-[1.5rem]'}`}
+      >
+        <div className={`flex items-center gap-4 ${compact ? 'p-4' : 'p-5'} ${page ? 'sm:p-6 lg:flex-col lg:items-start lg:gap-5 lg:p-8' : ''} ${onClose ? 'pr-14' : ''}`}>
           <div
-            className={`bg-white/10 rounded-3xl flex items-center justify-center font-black border border-white/15 z-10 text-[var(--brand-2)] ${isEmbed ? 'h-11 w-11 text-lg mb-2' : 'h-16 w-16 text-2xl mb-4'}`}
+            className={`bk-glass bk-title grid shrink-0 place-items-center overflow-hidden ${compact ? 'h-11 w-11 rounded-2xl text-body' : 'h-14 w-14 rounded-[1.125rem] text-h3'} ${page ? 'lg:h-16 lg:w-16 lg:rounded-[1.25rem] lg:text-h3' : ''}`}
           >
-            {professional.brand_name.substring(0, 2).toUpperCase()}
+            {photo ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={photo} alt="" className="h-full w-full object-cover" />
+            ) : (
+              professional.brand_name.substring(0, 2).toUpperCase()
+            )}
           </div>
-
-          <h1 className={`font-black tracking-tight z-10 ${isEmbed ? 'text-base' : 'text-xl'}`}>{professional.brand_name}</h1>
-          {!isEmbed && <p className="text-xs text-white/70 max-w-sm mt-1 z-10">{professional.public_bio || professional.description}</p>}
-
-          {professional.instagram && (
-            <a
-              href={`https://instagram.com/${professional.instagram.replace('@', '')}`}
-              target="_blank"
-              className={`z-10 inline-flex items-center gap-1.5 text-[11px] font-bold px-3 py-1 bg-white/10 hover:bg-white/15 rounded-full transition-colors ${isEmbed ? 'mt-1.5' : 'mt-3'}`}
-            >
-              <span>{professional.instagram}</span>
-            </a>
-          )}
-        </div>
-      )}
-
-      {/* Indicador de Etapas */}
-      {step !== 6 && (
-        <div className="flex border-b border-n-200 bg-n-50/50 text-[9px] font-bold uppercase tracking-wider text-center text-n-400">
-          <div className={`flex-1 py-3 ${step === 1 ? 'text-[var(--brand)] border-b-2 border-[var(--brand)] bg-white' : step > 1 ? 'text-[var(--brand)]' : ''}`}>
-            1. Serviço
-          </div>
-          <div className={`flex-1 py-3 border-l border-n-200 ${step === 2 ? 'text-[var(--brand)] border-b-2 border-[var(--brand)] bg-white' : step > 2 ? 'text-[var(--brand)]' : ''}`}>
-            2. Dia
-          </div>
-          <div className={`flex-1 py-3 border-l border-n-200 ${step === 3 ? 'text-[var(--brand)] border-b-2 border-[var(--brand)] bg-white' : step > 3 ? 'text-[var(--brand)]' : ''}`}>
-            3. Hora
-          </div>
-          <div className={`flex-1 py-3 border-l border-n-200 ${step === 4 ? 'text-[var(--brand)] border-b-2 border-[var(--brand)] bg-white' : step > 4 ? 'text-[var(--brand)]' : ''}`}>
-            4. Dados
-          </div>
-          <div className={`flex-1 py-3 border-l border-n-200 ${step === 5 ? 'text-[var(--brand)] border-b-2 border-[var(--brand)] bg-white' : ''}`}>
-            5. Revisão
+          <div className="min-w-0">
+            <h1 className={`bk-title ${isEmbed ? 'bk-brand-sm' : 'bk-brand lg:text-balance'}`} data-compact={compact || undefined}>{professional.brand_name}</h1>
+            {bio && (
+              <p className={`mt-1 text-body-sm leading-snug opacity-80 ${compact ? 'hidden' : 'line-clamp-2'} ${page ? 'lg:mt-2.5 lg:line-clamp-none lg:block lg:text-body' : ''}`}>
+                {bio}
+              </p>
+            )}
           </div>
         </div>
-      )}
 
-      {/* Conteúdo das Etapas */}
-      <div className="p-6 md:p-8 flex-1 overflow-y-auto max-h-[70vh]">
-        
-        {/* ETAPA 1: Selecionar Serviço */}
-        {step === 1 && (
-          <div className="space-y-4">
-            <div>
-              <h2 className="text-base font-bold text-n-800 tracking-tight">Escolha os serviços desejados</h2>
-              <p className="text-xs text-n-600 mt-1">Você pode selecionar mais de um serviço para o mesmo horário.</p>
-            </div>
-
-            <div className="space-y-3">
-              {services.length > 0 ? (
-                services.map((service) => {
-                  const sel = selectedServices.some(s => s.id === service.id);
-                  return (
-                    <button
-                      key={service.id}
-                      onClick={() => toggleService(service)}
-                      className={`w-full text-left p-4 rounded-2xl transition-ui flex justify-between items-center gap-4 group cursor-pointer hover:shadow-xs border ${
-                        sel ? 'bg-[var(--brand)]/5 border-[var(--brand)]' : 'bg-white border-n-200 hover:border-[var(--brand)]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className={`text-sm font-bold transition-colors ${sel ? 'text-[var(--brand)]' : 'text-n-800 group-hover:text-[var(--brand)]'}`}>
-                          {service.name}
-                        </p>
-                        {service.description && (
-                          <p className="text-xs text-n-600 mt-1 line-clamp-2 leading-relaxed">{service.description}</p>
-                        )}
-                        <div className="flex items-center gap-1 text-[11px] text-n-400 font-semibold mt-2.5">
-                          <Clock className="h-3.5 w-3.5" />
-                          <span>{service.duration_minutes} minutos</span>
-                        </div>
-                      </div>
-
-                      <div className="shrink-0 text-right flex items-center gap-3">
-                        {settings?.show_price_public && (
-                          <span className="text-sm font-black text-n-900">{formatPrice(service.price_cents)}</span>
-                        )}
-                        <div className={`h-8 w-8 rounded-xl flex items-center justify-center transition-colors ${
-                          sel ? 'bg-[var(--brand)] text-[var(--brand-2)]' : 'bg-n-50 text-n-600'
-                        }`}>
-                          <Check className="h-4 w-4" />
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })
-              ) : (
-                <p className="text-center text-xs text-n-400 py-8">Nenhum serviço ativo no momento.</p>
-              )}
-            </div>
-
-            {selectedServices.length > 0 && (
-              <div className="sticky bottom-0 bg-white/90 backdrop-blur pt-2">
-                <div className="flex items-center justify-between mb-2 text-xs">
-                  <span className="text-n-600">{selectedServices.length} serviço{selectedServices.length !== 1 ? 's' : ''} · {totalDuration} min</span>
-                  {settings?.show_price_public && <span className="font-black text-n-900">{formatPrice(totalCents)}</span>}
-                </div>
-                <button
-                  onClick={continueFromServices}
-                  className="w-full py-3 rounded-2xl bg-[var(--brand)] text-[var(--brand-2)] text-sm font-bold hover:opacity-95 transition-opacity flex items-center justify-center gap-2"
-                >
-                  Continuar <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
+        {(professional.instagram || place) && (
+          <div className={`flex-wrap items-center gap-x-4 gap-y-2 px-5 pb-5 ${compact ? 'hidden' : 'flex'} ${page ? 'sm:px-6 lg:flex lg:px-8 lg:pb-0' : ''}`}>
+            {professional.instagram && (
+              <a
+                href={`https://instagram.com/${professional.instagram.replace('@', '')}`}
+                target="_blank"
+                rel="noreferrer"
+                className="bk-glass inline-flex h-9 items-center rounded-full px-3.5 text-caption font-semibold transition-ui"
+              >
+                {professional.instagram.startsWith('@') ? professional.instagram : `@${professional.instagram}`}
+              </a>
+            )}
+            {place && page && (
+              <p className="flex min-w-0 items-center gap-1.5 text-caption opacity-80">
+                <MapPin className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                <span className="truncate">{place}</span>
+              </p>
             )}
           </div>
         )}
 
-        {/* ETAPA 2: Selecionar Data */}
-        {step === 2 && selectedService && (
-          <div className="space-y-6">
-            <button 
-              onClick={() => setStep(1)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-n-500 hover:text-[var(--brand)] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Voltar para serviços</span>
-            </button>
+        {page && (
+          <div className="mt-auto hidden p-8 pt-10 lg:block">
+            <div className="mb-6 h-px bg-current opacity-15" aria-hidden />
+            <p className="text-caption font-semibold opacity-70">{done ? 'Agendamento realizado' : 'Seu agendamento'}</p>
+            {summary || (
+              <p className="mt-2 text-body-sm opacity-80">Escolha um serviço e o resumo aparece aqui.</p>
+            )}
+          </div>
+        )}
 
-            <div>
-              <h2 className="text-base font-bold text-n-800 tracking-tight">
-                {servicesLabel}
-              </h2>
-              <p className="text-xs text-n-600 mt-1">Selecione o dia em que deseja realizar seu atendimento:</p>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="bk-glass absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full transition-ui cursor-pointer"
+          >
+            <X className="h-[18px] w-[18px]" strokeWidth={1.75} />
+          </button>
+        )}
+      </header>
+
+      {/* O cartão das etapas */}
+      <main
+        ref={cardRef}
+        className={`flex min-w-0 scroll-mt-3 flex-col ${page ? 'card mt-3 lg:mt-0' : 'flex-1'}`}
+      >
+        {!done && (
+          <div className={`${page ? 'px-5 pt-5 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8' : 'px-5 pt-5'}`}>
+            <div className="flex items-center gap-3">
+              {step > 1 && (
+                <button type="button" onClick={() => setStep(step - 1)} aria-label="Voltar para a etapa anterior" className={DISC}>
+                  <ArrowLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                </button>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-caption text-faint">Etapa {step} de {STEPS.length}</p>
+                <h2 className="bk-title bk-step text-heading">{STEPS[step - 1].title}</h2>
+              </div>
             </div>
-
-            {/* Área rolável: com antecedência longa (ex.: 300 dias) a lista é grande,
-                então limitamos a altura e agrupamos por mês para facilitar a navegação. */}
-            <div className="max-h-[22rem] overflow-y-auto pr-1 -mr-1 space-y-4">
-              {groupedDays.map((group) => (
-                <div key={group.monthLabel} className="space-y-2.5">
-                  <p className="text-[11px] font-bold text-n-500 uppercase tracking-wide sticky top-0 bg-white/95 py-1 z-10">
-                    {group.monthLabel}
-                  </p>
-                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
-                    {group.days.map((day) => {
-                      const isSelected = selectedDate === day.dateStr;
-                      const isUnavailable = unavailableDays.has(day.dateStr);
-                      return (
-                        <button
-                          key={day.dateStr}
-                          onClick={() => !isUnavailable && handleSelectDate(day.dateStr)}
-                          disabled={isUnavailable}
-                          title={isUnavailable ? 'Sem horários disponíveis neste dia' : undefined}
-                          className={`flex flex-col items-center justify-center py-3.5 px-2.5 rounded-xl text-center transition-ui border ${
-                            isUnavailable
-                              ? 'bg-n-50 border-n-100 text-n-300 line-through cursor-not-allowed'
-                              : isSelected
-                                ? 'bg-[var(--brand)] border-[var(--brand)] text-white shadow-md cursor-pointer'
-                                : 'bg-white hover:bg-n-50 text-n-600 border-n-200 cursor-pointer'
-                          }`}
-                        >
-                          <span className="text-[9px] uppercase font-bold tracking-wider leading-none opacity-80 mb-1">
-                            {day.weekdayLabel}
-                          </span>
-                          <span className="text-sm font-black leading-none">{day.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
+            <div className="mt-4 flex gap-1.5" aria-hidden>
+              {STEPS.map((s, i) => (
+                <span key={s.title} className={`h-1 flex-1 rounded-full transition-ui ${i < step ? 'bg-accent' : 'bg-surface-3'}`} />
               ))}
             </div>
-
-            {/* Legenda: explica o que são as datas riscadas (só aparece se houver alguma) */}
-            {unavailableDays.size > 0 && (
-              <p className="text-[11px] text-n-600 flex items-center gap-1.5">
-                <span className="text-n-300 line-through font-bold">00</span>
-                <span>As datas riscadas não têm horários disponíveis para o serviço escolhido.</span>
-              </p>
-            )}
+            {STEPS[step - 1].hint && <p className="mt-4 text-body-sm text-muted">{STEPS[step - 1].hint}</p>}
           </div>
         )}
 
-        {/* ETAPA 3: Selecionar Horário */}
-        {step === 3 && selectedService && selectedDate && (
-          <div className="space-y-6">
-            <button 
-              onClick={() => setStep(2)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-n-500 hover:text-[var(--brand)] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Voltar para dias</span>
-            </button>
+        <div key={step} className={`bk-enter flex-1 ${page ? 'p-5 sm:p-6 lg:px-8 lg:pb-8' : 'p-5'}`}>
 
-            <div>
-              <h2 className="text-base font-bold text-n-800 tracking-tight">
-                Qual o melhor horário para você?
-              </h2>
-              <p className="text-xs text-n-600 mt-1">
-                Mostrando vagas livres para {new Date(`${selectedDate}T12:00:00`).toLocaleDateString('pt-BR')}
-              </p>
-            </div>
-
-            {isLoadingSlots ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-3">
-                <div className="w-8 h-8 border-4 border-[var(--brand)] border-t-transparent rounded-full animate-spin"></div>
-                <p className="text-xs text-n-600">Buscando horários livres...</p>
-              </div>
-            ) : slots.length > 0 ? (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {slots.map((slot) => {
-                  const isSelected = selectedTime === slot.time;
+          {/* ETAPA 1: serviços */}
+          {step === 1 && (
+            services.length > 0 ? (
+              <ul className="space-y-2.5">
+                {services.map((service) => {
+                  const sel = selectedServices.some(s => s.id === service.id);
                   return (
-                    <button
-                      key={slot.time}
-                      disabled={!slot.isAvailable}
-                      onClick={() => slot.isAvailable && handleSelectTime(slot.time)}
-                      className={`py-3 px-2 text-center text-xs font-bold rounded-xl transition-ui cursor-pointer border ${
-                        !slot.isAvailable
-                          ? 'bg-n-50 text-n-300 border-n-200 line-through cursor-not-allowed'
-                          : isSelected
-                            ? 'bg-[var(--brand-2)] border-[var(--brand-2)] text-[var(--brand)] shadow-sm font-black'
-                            : 'bg-white hover:border-[var(--brand)] text-n-700 border-n-200'
-                      }`}
-                    >
-                      {slot.time.substring(0, 5)}
-                    </button>
+                    <li key={service.id}>
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={sel}
+                        onClick={() => toggleService(service)}
+                        className={`flex w-full items-start gap-4 rounded-2xl p-4 text-left transition-ui cursor-pointer ${
+                          sel ? 'bg-accent-soft ring-1 ring-inset ring-accent/50' : 'bg-surface-2 hover:bg-surface-3'
+                        }`}
+                      >
+                        {service.image_url && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={service.image_url} alt="" className="h-14 w-14 shrink-0 rounded-chip object-cover" />
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-start justify-between gap-3">
+                            <span className="text-body font-semibold text-heading">{service.name}</span>
+                            <span
+                              aria-hidden
+                              className={`grid h-6 w-6 shrink-0 place-items-center rounded-full transition-ui ${
+                                sel ? 'bg-accent text-on-accent' : 'bg-surface text-transparent ring-1 ring-inset ring-line-strong'
+                              }`}
+                            >
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.5} />
+                            </span>
+                          </span>
+                          {service.description && (
+                            <span className="mt-0.5 block pr-9 text-body-sm leading-snug text-muted line-clamp-2">{service.description}</span>
+                          )}
+                          <span className="mt-2.5 flex items-baseline justify-between gap-3">
+                            <span className="text-caption text-faint tabular-nums">{formatDuration(service.duration_minutes)}</span>
+                            {showPrice && <span className="bk-title bk-price text-heading">{formatPrice(service.price_cents)}</span>}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
                   );
                 })}
-              </div>
+              </ul>
             ) : (
-              <div className="text-center p-8 bg-n-50 border border-dashed border-n-200 rounded-2xl">
-                <p className="text-xs text-n-500 font-bold">Não encontramos horários disponíveis para essa data.</p>
-                <p className="text-[10px] text-n-600 mt-1">Por favor, escolha outro dia para continuar.</p>
+              <div className="well px-5 py-10 text-center">
+                <p className="text-body-sm font-semibold text-heading">Nenhum serviço disponível agora</p>
+                <p className="mt-1 text-body-sm text-muted">Fale com {professional.brand_name} pelo WhatsApp para marcar.</p>
               </div>
-            )}
+            )
+          )}
 
-            {/* Entrada na lista de espera */}
-            <div className="text-center pt-1">
-              <button
-                onClick={openWaitlist}
-                className="text-xs font-bold text-[var(--brand)] hover:underline cursor-pointer"
-              >
-                Não encontrou um horário? Entre na lista de espera
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* ETAPA 4: Dados da Cliente */}
-        {step === 4 && selectedService && selectedDate && selectedTime && (
-          <div className="space-y-6">
-            <button 
-              onClick={() => setStep(3)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-n-500 hover:text-[var(--brand)] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Voltar para horários</span>
-            </button>
-
-            <div>
-              <h2 className="text-base font-bold text-n-800 tracking-tight">Preencha seus dados</h2>
-              <p className="text-xs text-n-600 mt-1">Precisamos dessas informações para confirmar seu agendamento.</p>
-            </div>
-
-            <form onSubmit={handleClientDetailsSubmit} className="space-y-4">
-              <div>
-                <label className="block text-[10px] font-bold text-n-600 uppercase tracking-wider mb-1.5">
-                  Seu Nome Completo *
-                </label>
-                <div className="relative rounded-xl shadow-xs">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <User className="h-4 w-4 text-n-400" />
+          {/* ETAPA 2: dia e horário */}
+          {step === 2 && selectedService && (
+            <div className="space-y-7">
+              <section aria-label="Dia">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-sans text-body font-semibold text-heading">{monthLabel}</h3>
+                  <div className="flex gap-1.5">
+                    <button type="button" className={DISC} aria-label="Mês anterior" disabled={monthIndex <= 0} onClick={() => setViewMonth(months[monthIndex - 1])}>
+                      <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                    </button>
+                    <button type="button" className={DISC} aria-label="Próximo mês" disabled={monthIndex < 0 || monthIndex >= months.length - 1} onClick={() => setViewMonth(months[monthIndex + 1])}>
+                      <ChevronRight className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                    </button>
                   </div>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ex: Juliana Silva"
-                    value={clientName}
-                    onChange={(e) => setClientName(e.target.value)}
-                    className="block w-full pl-9 pr-3 py-3 border border-n-200 rounded-xl text-xs placeholder-n-400 focus:ring-2 focus:ring-[var(--brand)]/20 focus:border-[var(--brand)]"
-                  />
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-n-600 uppercase tracking-wider mb-1.5">
-                  WhatsApp para Contato *
-                </label>
-                <div className="relative rounded-xl shadow-xs">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <MessageCircle className="h-4 w-4 text-n-400" />
+                <div className="mt-3 grid grid-cols-7 gap-y-1 text-center">
+                  {WEEKDAYS.map((w, i) => (
+                    <span key={i} className="pb-1 text-caption text-faint" title={WEEKDAYS_FULL[i]}>{w}</span>
+                  ))}
+                  {monthCells.map((dateStr, i) => {
+                    if (!dateStr) return <span key={`v${i}`} />;
+                    const inRange = dayKeys.has(dateStr);
+                    const free = inRange && !unavailableDays.has(dateStr);
+                    const isSelected = selectedDate === dateStr;
+                    return (
+                      <button
+                        key={dateStr}
+                        type="button"
+                        disabled={!free}
+                        onClick={() => handleSelectDate(dateStr)}
+                        aria-pressed={isSelected}
+                        aria-label={`${dateLong(dateStr)}${free ? '' : ', sem horário livre'}`}
+                        className={`relative mx-auto grid h-11 w-11 place-items-center rounded-full text-body-sm tabular-nums transition-ui ${
+                          isSelected
+                            ? 'bg-accent font-semibold text-on-accent'
+                            : free
+                              ? 'font-medium text-heading hover:bg-surface-2 cursor-pointer'
+                              : 'text-disabled'
+                        }`}
+                      >
+                        {Number(dateStr.slice(8))}
+                        {dateStr === today && (
+                          <span className={`absolute bottom-1.5 h-1 w-1 rounded-full ${isSelected ? 'bg-current' : 'bg-accent'}`} aria-hidden />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {unavailableDays.size > 0 && (
+                  <p className="mt-3 text-caption text-faint">Os dias apagados não têm horário livre para o que você escolheu.</p>
+                )}
+              </section>
+
+              <section aria-label="Horário" aria-live="polite">
+                <h3 className="font-sans text-body font-semibold text-heading first-letter:uppercase">
+                  {selectedDate ? dateLong(selectedDate) : 'Horários'}
+                </h3>
+
+                {isLoadingSlots ? (
+                  <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4" aria-label="Buscando horários livres">
+                    {Array.from({ length: 8 }, (_, i) => <span key={i} className="skeleton h-11 rounded-full" />)}
                   </div>
-                  <input
-                    type="tel"
-                    required
-                    inputMode="tel"
-                    placeholder="Ex: 11999999999"
-                    value={clientWhatsapp}
-                    onChange={(e) => setClientWhatsapp(e.target.value)}
-                    className="block w-full pl-9 pr-3 py-3 border border-n-200 rounded-xl text-xs placeholder-n-400 focus:ring-2 focus:ring-[var(--brand)]/20 focus:border-[var(--brand)]"
-                  />
-                </div>
-              </div>
+                ) : hasFreeSlot ? (
+                  <div className="mt-3 space-y-4">
+                    {slotGroups.map((group) => (
+                      <div key={group.label}>
+                        <p className="text-caption text-faint">{group.label}</p>
+                        <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
+                          {group.items.map((slot) => {
+                            const isSelected = selectedTime === slot.time;
+                            return (
+                              <button
+                                key={slot.time}
+                                type="button"
+                                onClick={() => handleSelectTime(slot.time)}
+                                aria-pressed={isSelected}
+                                className={`h-11 rounded-full text-body-sm font-semibold tabular-nums transition-ui cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-accent text-on-accent shadow-[var(--shadow-wine)]'
+                                    : 'bg-surface-2 text-heading hover:bg-surface-3'
+                                }`}
+                              >
+                                {hhmm(slot.time)}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="well mt-3 px-5 py-8 text-center">
+                    <p className="text-body-sm font-semibold text-heading">Sem horário livre neste dia</p>
+                    <p className="mt-1 text-body-sm text-muted">Escolha outro dia no calendário.</p>
+                  </div>
+                )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-[10px] font-bold text-n-600 uppercase tracking-wider mb-1.5">
-                    Seu E-mail (Opcional)
-                  </label>
+                <button
+                  type="button"
+                  onClick={openWaitlist}
+                  className="mt-4 inline-flex min-h-11 items-center text-body-sm font-semibold text-accent-link hover:underline cursor-pointer"
+                >
+                  Não achou um horário? Entre na lista de espera
+                </button>
+              </section>
+            </div>
+          )}
+
+          {/* ETAPA 3: dados da cliente */}
+          {step === 3 && selectedService && (
+            <form id="bk-dados" onSubmit={handleClientDetailsSubmit} className="space-y-5">
+              <Field label="Nome completo" required>
+                <input
+                  type="text"
+                  required
+                  autoComplete="name"
+                  placeholder="Como você se chama"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  className="field-input"
+                />
+              </Field>
+
+              <Field label="WhatsApp" required hint="Com DDD. É por ele que o horário é confirmado.">
+                <input
+                  type="tel"
+                  required
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="11 99999-9999"
+                  value={clientWhatsapp}
+                  onChange={(e) => setClientWhatsapp(e.target.value)}
+                  className="field-input"
+                />
+              </Field>
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <Field label="E-mail (opcional)">
                   <input
                     type="email"
-                    placeholder="Ex: juliana@email.com"
+                    autoComplete="email"
+                    placeholder="voce@email.com"
                     value={clientEmail}
                     onChange={(e) => setClientEmail(e.target.value)}
-                    className="block w-full px-3 py-3 border border-n-200 rounded-xl text-xs placeholder-n-400 focus:ring-2 focus:ring-[var(--brand)]/20 focus:border-[var(--brand)]"
+                    className="field-input"
                   />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-bold text-n-600 uppercase tracking-wider mb-1.5">
-                    Aniversário (Opcional)
-                  </label>
+                </Field>
+                <Field label="Aniversário (opcional)">
                   <input
                     type="date"
                     value={clientBirthday}
                     onChange={(e) => setClientBirthday(e.target.value)}
-                    className="block w-full px-3 py-3 border border-n-200 rounded-xl text-xs text-n-600 focus:ring-2 focus:ring-[var(--brand)]/20 focus:border-[var(--brand)]"
+                    className="field-input"
                   />
-                </div>
+                </Field>
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-n-600 uppercase tracking-wider mb-1.5">
-                  Observações ou Restrições (Opcional)
-                </label>
-                <div className="relative rounded-xl shadow-xs">
-                  <div className="absolute top-3 left-3 pointer-events-none">
-                    <MessageSquare className="h-4 w-4 text-n-400" />
-                  </div>
-                  <textarea
-                    rows={2}
-                    placeholder="Ex: Alergias, pele sensível, etc..."
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                    className="block w-full pl-9 pr-3 py-3 border border-n-200 rounded-xl text-xs placeholder-n-400 focus:ring-2 focus:ring-[var(--brand)]/20 focus:border-[var(--brand)]"
-                  />
-                </div>
-              </div>
+              <Field label="Observações (opcional)">
+                <textarea
+                  rows={2}
+                  placeholder="Alergias, pele sensível, alguma preferência"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="field-input"
+                />
+              </Field>
 
-              <div>
-                <label className="block text-[10px] font-bold text-n-600 uppercase tracking-wider mb-1.5">
-                  Forma de Pagamento (Opcional)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {PAYMENT_METHODS.map(method => (
-                    <button
-                      key={method}
-                      type="button"
-                      onClick={() => setPaymentMethod(paymentMethod === method ? '' : method)}
-                      className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-ui text-left ${
-                        paymentMethod === method
-                          ? 'bg-[var(--brand)] text-white border-[var(--brand)]'
-                          : 'bg-white text-n-600 border-n-200 hover:border-[var(--brand)]/40'
-                      }`}
-                    >
-                      {method}
-                    </button>
-                  ))}
+              <fieldset>
+                <legend className="mb-2 block text-caption font-semibold text-n-600">Forma de pagamento (opcional)</legend>
+                <div className="flex flex-wrap gap-2">
+                  {PAYMENT_METHODS.map(method => {
+                    const on = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => setPaymentMethod(on ? '' : method)}
+                        className={`h-11 rounded-full px-4 text-body-sm font-semibold transition-ui cursor-pointer ${
+                          on ? 'bg-accent text-on-accent' : 'bg-surface-2 text-ink hover:bg-surface-3'
+                        }`}
+                      >
+                        {method}
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-4 bg-[var(--brand)] hover:opacity-95 text-white text-xs font-bold rounded-2xl shadow-md transition-ui cursor-pointer mt-4"
-              >
-                Avançar para Revisão
-              </button>
+              </fieldset>
             </form>
-          </div>
-        )}
+          )}
 
-        {/* ETAPA 5: Revisão e Confirmação */}
-        {step === 5 && selectedService && selectedDate && selectedTime && (
-          <div className="space-y-6">
-            <button 
-              onClick={() => setStep(4)}
-              className="inline-flex items-center gap-1.5 text-xs font-bold text-n-500 hover:text-[var(--brand)] transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              <span>Voltar para dados</span>
-            </button>
-
-            <div>
-              <h2 className="text-base font-bold text-n-800 tracking-tight">Revise os dados de agendamento</h2>
-              <p className="text-xs text-n-600 mt-1">Certifique-se de que tudo está correto antes de confirmar.</p>
-            </div>
-
-            <div className="bg-n-50/60 border border-n-200 rounded-2xl p-5 space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <span className="text-[10px] text-n-600 block font-bold">PROFISSIONAL</span>
-                  <span className="font-bold text-n-800">{professional.name}</span>
-                </div>
-                <div className="col-span-2">
-                  <span className="text-[10px] text-n-600 block font-bold">{selectedServices.length > 1 ? 'SERVIÇOS' : 'SERVIÇO'}</span>
-                  <span className="font-bold text-n-800">{servicesLabel} · {totalDuration} min</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-n-600 block font-bold">DATA</span>
-                  <span className="font-bold text-n-800">
-                    {new Date(`${selectedDate}T12:00:00`).toLocaleDateString('pt-BR')}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-n-600 block font-bold">HORÁRIO</span>
-                  <span className="font-bold text-n-800">{selectedTime.substring(0, 5)}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-n-600 block font-bold">CLIENTE</span>
-                  <span className="font-bold text-n-800">{clientName}</span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-n-600 block font-bold">WHATSAPP</span>
-                  <span className="font-bold text-n-800">{clientWhatsapp}</span>
-                </div>
-                {paymentMethod && (
-                  <div className="col-span-2">
-                    <span className="text-[10px] text-n-600 block font-bold">FORMA DE PAGAMENTO</span>
-                    <span className="font-bold text-n-800">{paymentMethod}</span>
+          {/* ETAPA 4: revisão */}
+          {step === 4 && selectedService && (
+            <div className="space-y-4">
+              <dl className="well divide-y divide-line px-5">
+                {([
+                  ['Profissional', professional.name],
+                  [selectedServices.length > 1 ? 'Serviços' : 'Serviço', `${servicesLabel} · ${formatDuration(totalDuration)}`],
+                  ['Dia', dateLong(selectedDate)],
+                  ['Horário', hhmm(selectedTime)],
+                  ['Seu nome', clientName],
+                  ['WhatsApp', clientWhatsapp],
+                  ...(paymentMethod ? [['Pagamento', paymentMethod]] : []),
+                ] as [string, string][]).map(([label, value]) => (
+                  <div key={label} className="flex items-baseline justify-between gap-6 py-3.5">
+                    <dt className="shrink-0 text-body-sm text-muted">{label}</dt>
+                    <dd className="min-w-0 text-right text-body-sm font-semibold text-heading first-letter:uppercase">{value}</dd>
+                  </div>
+                ))}
+                {showPrice && (
+                  <div className="flex items-baseline justify-between gap-6 py-4">
+                    <dt className="text-body-sm text-muted">Total</dt>
+                    <dd className="bk-title bk-step text-heading tabular-nums">{formatPrice(totalCents)}</dd>
                   </div>
                 )}
-              </div>
+              </dl>
 
-              {settings?.show_price_public && (
-                <div className="pt-3 border-t border-n-200 flex justify-between items-center">
-                  <span className="text-[10px] text-n-600 font-bold uppercase">VALOR DO ATENDIMENTO</span>
-                  <span className="text-sm font-black text-n-900">{formatPrice(totalCents)}</span>
+              {settings?.requires_deposit && (
+                <div className="rounded-2xl bg-accent-soft px-5 py-4">
+                  <p className="text-body-sm font-semibold text-accent-link">Este atendimento pede um sinal</p>
+                  <p className="mt-1 whitespace-pre-line text-body-sm leading-relaxed text-muted">
+                    {settings.deposit_instructions || 'O sinal confirma a reserva. As instruções chegam pelo WhatsApp.'}
+                  </p>
                 </div>
+              )}
+
+              {submitError && (
+                <div role="alert" className="rounded-2xl bg-danger-bg px-5 py-4">
+                  <p className="text-body-sm font-semibold text-danger">Não deu para confirmar</p>
+                  <p className="mt-1 text-body-sm text-ink">{submitError}</p>
+                </div>
+              )}
+
+              {/* Captcha invisível (só aparece se NEXT_PUBLIC_TURNSTILE_SITE_KEY estiver configurada) */}
+              <TurnstileWidget onVerify={setCaptchaToken} />
+            </div>
+          )}
+
+          {/* PRONTO */}
+          {done && selectedService && (
+            <div className={`flex flex-col items-center text-center ${page ? 'py-4 lg:py-10' : 'py-4'}`}>
+              <span className="grid h-16 w-16 place-items-center rounded-full bg-accent-soft text-accent-link">
+                <Check className="h-8 w-8" strokeWidth={2} />
+              </span>
+              <h2 className="bk-title bk-step mt-5 text-heading">Agendamento realizado</h2>
+              <p className="mt-2 max-w-sm text-body-sm text-muted">
+                {settings?.confirmation_mode === 'manual'
+                  ? `${professional.brand_name} recebeu o seu pedido e confirma o horário pelo WhatsApp.`
+                  : 'Seu horário está reservado. Os detalhes chegam pelo WhatsApp.'}
+              </p>
+
+              <dl className="well mt-6 w-full max-w-md divide-y divide-line px-5 text-left">
+                {([
+                  [selectedServices.length > 1 ? 'Serviços' : 'Serviço', servicesLabel],
+                  ['Dia', dateLong(selectedDate)],
+                  ['Horário', hhmm(selectedTime)],
+                  ...(paymentMethod ? [['Pagamento', paymentMethod]] : []),
+                ] as [string, string][]).map(([label, value]) => (
+                  <div key={label} className="flex items-baseline justify-between gap-6 py-3.5">
+                    <dt className="shrink-0 text-body-sm text-muted">{label}</dt>
+                    <dd className="min-w-0 text-right text-body-sm font-semibold text-heading first-letter:uppercase">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+
+              {settings?.requires_deposit && (
+                <div className="mt-4 w-full max-w-md rounded-2xl bg-accent-soft px-5 py-4 text-left">
+                  <p className="text-body-sm font-semibold text-accent-link">Garanta a reserva com o sinal</p>
+                  <p className="mt-1 whitespace-pre-line text-body-sm leading-relaxed text-muted">
+                    {settings.deposit_instructions || 'Envie o sinal e o comprovante pelo WhatsApp para confirmar o horário.'}
+                  </p>
+                </div>
+              )}
+
+              <div className="mt-6 flex w-full max-w-md flex-col gap-2.5">
+                <a href={getWhatsAppLink()} target="_blank" rel="noreferrer" className={PILL_PRIMARY}>
+                  <MessageCircle className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden />
+                  Chamar no WhatsApp
+                </a>
+                {onSuccessClose && (
+                  <button type="button" onClick={onSuccessClose} className={PILL_SECONDARY}>Fechar</button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Barra de ação: gruda no pé da tela enquanto o cartão está à vista. */}
+        {!done && (
+          <div
+            className={`sticky bottom-0 z-10 flex items-center gap-3 bg-surface/95 px-5 py-3.5 backdrop-blur pb-[max(0.875rem,env(safe-area-inset-bottom))] ${
+              page ? 'rounded-b-surface border-t border-line sm:px-6 lg:px-8' : 'border-t border-line'
+            }`}
+          >
+            <div className="min-w-0 flex-1">
+              {step === 1 && (
+                selectedServices.length > 0 ? (
+                  <>
+                    <p className="truncate text-caption text-muted tabular-nums">
+                      {selectedServices.length} {selectedServices.length === 1 ? 'serviço' : 'serviços'} · {formatDuration(totalDuration)}
+                    </p>
+                    {showPrice && <p className="bk-title bk-price text-heading">{formatPrice(totalCents)}</p>}
+                  </>
+                ) : (
+                  <p className="text-body-sm text-muted">Toque nos serviços que você quer.</p>
+                )
+              )}
+              {step === 2 && (
+                selectedTime ? (
+                  <>
+                    <p className="truncate text-caption text-muted first-letter:uppercase">{dateLong(selectedDate)}</p>
+                    <p className="bk-title bk-price text-heading">{hhmm(selectedTime)}</p>
+                  </>
+                ) : (
+                  <p className="text-body-sm text-muted">Escolha um horário livre.</p>
+                )
+              )}
+              {step >= 3 && (
+                <>
+                  <p className="truncate text-caption text-muted first-letter:uppercase">{dateLong(selectedDate)}, às {hhmm(selectedTime)}</p>
+                  <p className="truncate text-body-sm font-semibold text-heading">
+                    {showPrice ? formatPrice(totalCents) : servicesLabel}
+                  </p>
+                </>
               )}
             </div>
 
-            {settings?.requires_deposit && (
-              <div className="bg-n-50 border border-[var(--brand)]/20 rounded-2xl p-4 flex gap-3 text-xs">
-                <Wallet className="h-5 w-5 shrink-0 text-[var(--brand)]" />
-                <div>
-                  <p className="font-bold text-[var(--brand)]">Este atendimento exige sinal</p>
-                  <p className="text-[11px] mt-0.5 text-n-600 leading-relaxed whitespace-pre-line">
-                    {settings.deposit_instructions || 'Um sinal é necessário para confirmar a reserva. A profissional enviará as instruções pelo WhatsApp.'}
-                  </p>
-                </div>
-              </div>
+            {step === 1 && (
+              <button type="button" onClick={continueFromServices} disabled={selectedServices.length === 0} className={PILL_PRIMARY}>
+                Continuar
+              </button>
             )}
-
-            {submitError && (
-              <div className="bg-danger-bg text-danger border border-danger-border rounded-2xl p-4 flex gap-3 text-xs">
-                <AlertTriangle className="h-5 w-5 shrink-0 text-danger" />
-                <div>
-                  <p className="font-bold">Horário indisponível</p>
-                  <p className="text-[11px] mt-0.5">{submitError}</p>
-                </div>
-              </div>
+            {step === 2 && (
+              <button type="button" onClick={continueFromSchedule} disabled={!selectedTime} className={PILL_PRIMARY}>
+                Continuar
+              </button>
             )}
+            {step === 3 && (
+              <button type="submit" form="bk-dados" className={PILL_PRIMARY}>
+                Continuar
+              </button>
+            )}
+            {step === 4 && (
+              <button type="button" onClick={handleConfirmBooking} disabled={isSubmitting} className={PILL_PRIMARY}>
+                {isSubmitting ? 'Confirmando…' : 'Confirmar agendamento'}
+              </button>
+            )}
+          </div>
+        )}
+      </main>
 
-            {/* Captcha invisível (só aparece se NEXT_PUBLIC_TURNSTILE_SITE_KEY estiver configurada) */}
-            <TurnstileWidget onVerify={setCaptchaToken} />
-
-            <button
-              onClick={handleConfirmBooking}
-              disabled={isSubmitting}
-              className="w-full py-4 bg-[var(--brand)] hover:opacity-95 text-white text-xs font-bold rounded-2xl shadow-md transition-ui cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              {isSubmitting ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Confirmando agendamento...</span>
-                </>
+      {/* Lista de espera. Vai por <Portal> (sai de qualquer ancestral animado)
+          e leva a cor e a letra junto, porque fica fora da casca. */}
+      {showWaitlist && (
+        <Portal>
+          <div className="booking-root" style={theme}>
+            <Modal
+              open
+              onClose={() => setShowWaitlist(false)}
+              title="Lista de espera"
+              busy={wlBusy}
+              footer={waitlistSent ? (
+                <button type="button" onClick={() => setShowWaitlist(false)} className={PILL_PRIMARY}>Fechar</button>
               ) : (
                 <>
-                  <Check className="h-4.5 w-4.5" />
-                  <span>Confirmar e Reservar Horário</span>
+                  <button type="button" onClick={() => setShowWaitlist(false)} className={PILL_GHOST}>Cancelar</button>
+                  <button type="submit" form="bk-espera" disabled={wlBusy} className={PILL_PRIMARY}>
+                    {wlBusy ? 'Enviando…' : 'Entrar na lista'}
+                  </button>
                 </>
               )}
-            </button>
-          </div>
-        )}
-
-        {/* ETAPA 6: Sucesso */}
-        {step === 6 && selectedService && (
-          <div className="flex flex-col items-center text-center py-6 space-y-5 select-none">
-            <div className="h-16 w-16 flex items-center justify-center rounded-3xl mb-2 bg-[var(--brand-2)]/25 text-[var(--brand)]">
-              <CheckCircle2 className="h-10 w-10 text-[var(--brand)]" />
-            </div>
-
-            <div className="space-y-1">
-              <h2 className="text-lg font-black tracking-tight text-[var(--brand)]">Agendamento Realizado!</h2>
-              <p className="text-xs text-n-500 max-w-xs leading-relaxed">
-                {settings?.confirmation_mode === 'manual' 
-                  ? 'Seu agendamento foi solicitado com sucesso. A profissional recebeu suas informações e poderá confirmar pelo WhatsApp.'
-                  : 'Seu horário foi reservado com sucesso. Em breve você receberá mais informações pelo WhatsApp.'}
-              </p>
-            </div>
-
-            <div className="w-full bg-n-50 border border-n-200 rounded-2xl p-4 text-left text-xs space-y-3.5">
-              <div>
-                <span className="text-[9px] text-n-400 block font-bold">PROFISSIONAL</span>
-                <span className="font-bold text-n-800">{professional.brand_name}</span>
-              </div>
-              <div>
-                <span className="text-[9px] text-n-400 block font-bold">{selectedServices.length > 1 ? 'SERVIÇOS' : 'SERVIÇO'}</span>
-                <span className="font-bold text-n-800">{servicesLabel}</span>
-              </div>
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-n-200">
-                <div>
-                  <span className="text-[9px] text-n-400 block font-bold">DATA</span>
-                  <span className="font-bold text-n-800">
-                    {new Date(`${selectedDate}T12:00:00`).toLocaleDateString('pt-BR')}
+            >
+              {waitlistSent ? (
+                <div className="py-6 text-center">
+                  <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-accent-soft text-accent-link">
+                    <Check className="h-7 w-7" strokeWidth={2} />
                   </span>
+                  <p className="mt-4 text-body font-semibold text-heading">Você está na lista</p>
+                  <p className="mt-1 text-body-sm text-muted">Se abrir um horário, o aviso chega no seu WhatsApp.</p>
                 </div>
-                <div>
-                  <span className="text-[9px] text-n-400 block font-bold">HORÁRIO</span>
-                  <span className="font-bold text-n-800">{selectedTime.substring(0, 5)}</span>
-                </div>
-                {paymentMethod && (
-                  <div className="col-span-2">
-                    <span className="text-[9px] text-n-400 block font-bold">PAGAMENTO</span>
-                    <span className="font-bold text-n-800">{paymentMethod}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {settings?.requires_deposit && (
-              <div className="w-full bg-n-50 border border-[var(--brand)]/20 rounded-2xl p-4 flex gap-3 text-xs text-left">
-                <Wallet className="h-5 w-5 shrink-0 text-[var(--brand)]" />
-                <div>
-                  <p className="font-bold text-[var(--brand)]">Garanta sua reserva com o sinal</p>
-                  <p className="text-[11px] mt-0.5 text-n-600 leading-relaxed whitespace-pre-line">
-                    {settings.deposit_instructions || 'Envie o sinal e o comprovante pelo WhatsApp para confirmar seu horário.'}
+              ) : (
+                <form id="bk-espera" onSubmit={submitWaitlist} className="space-y-4">
+                  <p className="text-body-sm text-muted">
+                    Deixe seus dados e avisamos assim que abrir um horário
+                    {selectedServices.length > 0 ? <> para <strong className="font-semibold text-heading">{servicesLabel}</strong></> : null}.
                   </p>
-                </div>
-              </div>
-            )}
-
-            <div className="w-full space-y-2.5 pt-3">
-              <a
-                href={getWhatsAppLink()}
-                target="_blank"
-                className="flex items-center justify-center gap-2 w-full py-3.5 bg-success hover:bg-success text-white text-xs font-bold rounded-xl shadow-md transition-colors cursor-pointer"
-              >
-                <MessageCircle className="h-4.5 w-4.5" />
-                <span>Chamar no WhatsApp</span>
-              </a>
-
-              {onSuccessClose && (
-                <button
-                  onClick={onSuccessClose}
-                  className="w-full py-3.5 bg-white hover:bg-n-50 text-n-700 text-xs font-bold rounded-xl border border-n-300 transition-colors cursor-pointer"
-                >
-                  Fechar
-                </button>
+                  <Field label="Seu nome" required>
+                    <input required value={wlName} onChange={(e) => setWlName(e.target.value)} autoComplete="name" className="field-input" />
+                  </Field>
+                  <Field label="WhatsApp" required hint="Com DDD.">
+                    <input required type="tel" inputMode="tel" autoComplete="tel" value={wlPhone} onChange={(e) => setWlPhone(e.target.value)} className="field-input" />
+                  </Field>
+                  <Field label="Dia ou período que você prefere">
+                    <input value={wlPeriod} onChange={(e) => setWlPeriod(e.target.value)} placeholder="Sábado, de manhã" className="field-input" />
+                  </Field>
+                  <Field label="Melhor horário">
+                    <input value={wlPref} onChange={(e) => setWlPref(e.target.value)} placeholder="Depois das 18h" className="field-input" />
+                  </Field>
+                  <Field label="Observação (opcional)">
+                    <textarea value={wlNotes} onChange={(e) => setWlNotes(e.target.value)} rows={2} className="field-input" />
+                  </Field>
+                </form>
               )}
-            </div>
+            </Modal>
           </div>
-        )}
-
-      </div>
-
-      {/* Modal: Lista de espera */}
-      {showWaitlist && (
-        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setShowWaitlist(false)} />
-          <div className="relative bg-white w-full sm:max-w-md mx-0 sm:mx-4 rounded-t-3xl sm:rounded-3xl p-6 z-10 max-h-[92vh] overflow-y-auto safe-sheet shadow-2xl">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="text-base font-bold text-n-800 tracking-tight">Lista de espera</h3>
-              <button onClick={() => setShowWaitlist(false)} className="p-2 rounded-xl hover:bg-n-100 text-n-400"><span className="sr-only">Fechar</span>✕</button>
-            </div>
-
-            {waitlistSent ? (
-              <div className="py-8 text-center">
-                <CheckCircle2 className="h-10 w-10 mx-auto text-[var(--brand)]" />
-                <p className="text-sm font-bold text-n-800 mt-3">Você está na lista!</p>
-                <p className="text-xs text-n-600 mt-1">Se abrir um horário, entraremos em contato pelo seu WhatsApp.</p>
-                <button onClick={() => setShowWaitlist(false)} className="mt-5 px-5 py-2.5 rounded-xl text-xs font-bold text-white" style={{ backgroundColor: 'var(--brand)' }}>Fechar</button>
-              </div>
-            ) : (
-              <form onSubmit={submitWaitlist} className="space-y-3 mt-3">
-                <p className="text-xs text-n-600">Deixe seus dados e avisaremos assim que abrir um horário.</p>
-                <input required value={wlName} onChange={(e) => setWlName(e.target.value)} placeholder="Seu nome *"
-                  className="block w-full px-3 py-3 bg-n-50 border border-n-200 rounded-xl text-sm focus:border-[var(--brand)]" />
-                <input required inputMode="tel" value={wlPhone} onChange={(e) => setWlPhone(e.target.value)} placeholder="WhatsApp (com DDD) *"
-                  className="block w-full px-3 py-3 bg-n-50 border border-n-200 rounded-xl text-sm focus:border-[var(--brand)]" />
-                {selectedServices.length > 0 && (
-                  <p className="text-[11px] text-n-600">Serviço: <strong className="text-n-700">{servicesLabel}</strong></p>
-                )}
-                <input value={wlPeriod} onChange={(e) => setWlPeriod(e.target.value)} placeholder="Dia ou período desejado (ex.: sábado, manhã)"
-                  className="block w-full px-3 py-3 bg-n-50 border border-n-200 rounded-xl text-sm focus:border-[var(--brand)]" />
-                <input value={wlPref} onChange={(e) => setWlPref(e.target.value)} placeholder="Melhor horário / preferência (ex.: depois das 18h)"
-                  className="block w-full px-3 py-3 bg-n-50 border border-n-200 rounded-xl text-sm focus:border-[var(--brand)]" />
-                <textarea value={wlNotes} onChange={(e) => setWlNotes(e.target.value)} rows={2} placeholder="Observação (opcional)"
-                  className="block w-full px-3 py-2.5 bg-n-50 border border-n-200 rounded-xl text-sm focus:border-[var(--brand)] resize-y" />
-                <button type="submit" disabled={wlBusy}
-                  className="w-full py-3 rounded-xl text-sm font-bold text-white disabled:opacity-60" style={{ backgroundColor: 'var(--brand)' }}>
-                  {wlBusy ? 'Enviando…' : 'Entrar na lista de espera'}
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
+        </Portal>
       )}
     </div>
   );

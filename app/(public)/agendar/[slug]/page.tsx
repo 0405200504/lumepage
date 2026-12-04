@@ -53,7 +53,7 @@ export default async function BookingPage({ params, searchParams }: PageProps) {
 
   if (isEmbed) {
     return (
-      <div className="w-full min-h-screen bg-white">
+      <div className="w-full min-h-screen bg-surface">
         <BookingFlow
           professional={res.professional}
           services={res.services}
@@ -64,21 +64,20 @@ export default async function BookingPage({ params, searchParams }: PageProps) {
     );
   }
 
+  // Fundo cinza do produto; o tecido na cor da profissional e o cartão das
+  // etapas são desenhados pelo próprio fluxo.
   return (
-    <div className="min-h-screen bg-n-50 flex flex-col items-center select-none py-6 sm:py-12 px-4">
-      {/* Container Principal */}
-      <div className="max-w-2xl w-full bg-white rounded-4xl border border-n-200 shadow-xl overflow-hidden flex flex-col">
-        <BookingFlow
-          professional={res.professional}
-          services={res.services}
-          settings={res.settings || null}
-          isEmbed={false}
-        />
-      </div>
+    <div className="min-h-dvh bg-bg">
+      <BookingFlow
+        professional={res.professional}
+        services={res.services}
+        settings={res.settings || null}
+        isEmbed={false}
+      />
 
       {/* Rodapé legal (Termos/Privacidade) oculto até ter CNPJ — basta reativar
           este bloco quando os documentos forem preenchidos:
-          <footer className="mt-6 text-[11px] text-n-400 flex items-center gap-3">
+          <footer className="pb-6 text-center text-caption text-faint">
             <Link href="/termos">Termos de Uso</Link> · <Link href="/privacidade">Política de Privacidade</Link>
           </footer> */}
     </div>
