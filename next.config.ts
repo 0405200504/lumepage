@@ -13,6 +13,13 @@ const nextConfig: NextConfig = {
       dynamic: 180, // segundos que páginas dinâmicas ficam no cache do cliente
       static: 300,
     },
+    // Build SEM o cache em disco do Turbopack (ligado por padrão desde o
+    // Next 16.3). A Vercel restaura `.next/cache` entre um deploy e outro e,
+    // em 04/12/2026, o build reaproveitou a leitura antiga do globals.css:
+    // as classes novas saíram, mas o bloco novo de CSS (o cetim da tela de
+    // agendamento) ficou de fora — a tela foi ao ar sem fundo. Compilar do
+    // zero custa alguns segundos e não deixa CSS velho ir para produção.
+    turbopackFileSystemCacheForBuild: false,
   },
   // "x-powered-by: Next.js" só ajuda quem está mapeando o alvo.
   poweredByHeader: false,
