@@ -13,11 +13,12 @@ export default async function DashboardPage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [professional, appointments, services, tasks] = await Promise.all([
+  const [professional, appointments, services, tasks, productSales] = await Promise.all([
     dbService.getProfessionalById(professionalId),
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getServicesByProfessional(professionalId),
     dbService.getTasksByProfessional(professionalId),
+    dbService.getProductSalesByProfessional(professionalId).catch(() => []),
   ]);
 
   return (
@@ -28,6 +29,7 @@ export default async function DashboardPage() {
         slug={professional?.slug || ''}
         appointments={appointments}
         services={services}
+        productSales={productSales}
       />
 
       {/* No celular, Tarefas tem destino próprio (menu "Mais" → Tarefas e notas). */}

@@ -93,6 +93,7 @@ const TOOL_LABEL: Record<string, string> = {
   listClients: 'Contatos consultados',
   getClientDetails: 'Ficha da cliente consultada',
   listServices: 'Serviços consultados',
+  getProducts: 'Produtos consultados',
   getAvailability: 'Disponibilidade consultada',
   listTimeBlocks: 'Bloqueios consultados',
   listWaitlist: 'Lista de espera consultada',

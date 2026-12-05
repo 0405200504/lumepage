@@ -184,7 +184,20 @@ async function buildAgendaText(professionalId: string, shortestDuration: number)
       }
     }
 
-    const expedienteText = expediente.length ? `Expediente: ${expediente.join('; ')}.` : 'Expediente não configurado.';
+    // Dias extras: datas abertas fora do expediente da semana. Sem isto o bot
+    // negaria a quarta avulsa por "só atender às segundas".
+    const hojeIso = isoInSaoPaulo(0);
+    const extras = (await dbService.getExtraDaysByProfessional(professionalId).catch(() => []))
+      .filter(e => e.date >= hojeIso)
+      .slice(0, 10)
+      .map(e => {
+        const [y, mm, dd] = e.date.split('-');
+        const wd = WEEKDAY_NAMES[new Date(Number(y), Number(mm) - 1, Number(dd)).getDay()];
+        return `${dd}/${mm} (${wd}): ${e.start_time.substring(0, 5)}–${e.end_time.substring(0, 5)}`;
+      });
+    const extrasText = extras.length ? ` Dias extras, abertos só nestas datas: ${extras.join('; ')}.` : '';
+
+    const expedienteText = (expediente.length ? `Expediente: ${expediente.join('; ')}.` : 'Expediente não configurado.') + extrasText;
     const livresText = freeByDay.length
       ? `Horários livres nos próximos dias: ${freeByDay.join(' | ')}.`
       : 'Sem horários livres nos próximos 7 dias.';

@@ -74,6 +74,43 @@ export interface Service {
   updated_at: string;
 }
 
+/** Produto à venda (shampoo, pomada, esmalte…) — requer migração v52. */
+export interface Product {
+  id: string;
+  professional_id: string;
+  name: string;
+  description: string | null;
+  price_cents: number;
+  /** Quanto a profissional pagou por unidade. Entra como saída a cada venda. */
+  cost_cents: number;
+  /** Unidades em estoque. null = não controla estoque. */
+  stock: number | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Um produto vendido (requer migração v52). Nome e valores são os do MOMENTO da
+ * venda: mudar o preço ou apagar o produto depois não reescreve o histórico.
+ * Entra no faturamento pela `date`.
+ */
+export interface ProductSale {
+  id: string;
+  professional_id: string;
+  product_id: string | null;
+  product_name: string;
+  quantity: number;
+  unit_price_cents: number;
+  unit_cost_cents: number;
+  client_id: string | null;
+  client_name: string | null;
+  payment_method: string | null;
+  date: string; // "YYYY-MM-DD"
+  notes: string | null;
+  created_at: string;
+}
+
 export interface AvailabilityRule {
   id: string;
   professional_id: string;
@@ -87,6 +124,24 @@ export interface AvailabilityRule {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * Dia extra: abre a agenda em UMA data, com horário próprio (requer migração
+ * v51). Naquele dia vale no lugar da regra da semana — serve para abrir um dia
+ * que costuma ficar fechado e para atender num horário diferente do habitual.
+ */
+export interface ExtraDay {
+  id: string;
+  professional_id: string;
+  date: string; // "YYYY-MM-DD"
+  start_time: string; // "HH:MM:SS" ou "HH:MM"
+  end_time: string;
+  break_start: string | null;
+  break_end: string | null;
+  slot_interval_minutes: number;
+  buffer_minutes: number;
+  created_at: string;
 }
 
 export interface TimeBlock {

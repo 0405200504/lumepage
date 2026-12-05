@@ -77,6 +77,11 @@ const ROUTE_META: Record<string, { title: string; subtitle?: string; crumb?: str
     subtitle: 'Procedimentos, durações e valores exibidos na sua página de agendamento.',
     crumb: 'Seu negócio',
   },
+  '/dashboard/products': {
+    title: 'Produtos',
+    subtitle: 'O que você vende além do serviço. Cada venda entra no seu faturamento.',
+    crumb: 'Seu negócio',
+  },
   '/dashboard/site': { title: 'Minha Página', crumb: 'Seu negócio' },
   '/dashboard/mais-clientes': {
     title: 'Quero mais clientes',

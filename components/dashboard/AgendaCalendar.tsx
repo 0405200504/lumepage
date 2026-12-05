@@ -7,7 +7,7 @@ import {
   X, MessageCircle, Clock, PartyPopper, NotebookPen, Plus, Check, Trash2, GripVertical, Pencil,
   SlidersHorizontal, Lock, UtensilsCrossed, Layers, Moon,
 } from 'lucide-react';
-import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule } from '@/types/database';
+import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay } from '@/types/database';
 import { getHolidayMap, Holiday } from '@/lib/holidays/brazil';
 import { statusMeta } from '@/lib/appointments/status';
 import { buildReminderLink, formatPriceBRL } from '@/lib/whatsapp';
@@ -23,7 +23,7 @@ import { MonoTrail } from '../ui/Mono';
 import { StatusLabel } from '../ui/StatusDot';
 import { StatusPill } from '../ui/StatusPill';
 import { EmptyState } from '../ui/EmptyState';
-import { CalendarPlus } from 'lucide-react';
+import { CalendarPlus, CalendarClock, ShoppingBag } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 
 type View = 'year' | 'month' | 'week' | 'day';
@@ -37,6 +37,8 @@ interface AgendaCalendarProps {
   services: Service[];
   clients: Client[];
   availabilityRules?: AvailabilityRule[];
+  /** Datas abertas fora da semana (aba Disponibilidade → Dias extras). */
+  extraDays?: ExtraDay[];
   /** Dia em que a agenda abre (YYYY-MM-DD). Sem ele, hoje. */
   initialDate?: string;
 }
@@ -66,7 +68,7 @@ const apptDragStart = (e: React.DragEvent, apptId: string) => {
 };
 
 export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
-  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], initialDate,
+  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], initialDate,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -165,6 +167,18 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
     }
     return map;
   }, [availabilityRules]);
+
+  // Dia extra: naquela DATA vale o horário dele, no lugar do da semana.
+  const extraByDate = useMemo(() => {
+    const map: ExtraMap = {};
+    for (const e of extraDays) {
+      map[e.date] = {
+        work: { start: tmin(e.start_time), end: tmin(e.end_time) },
+        lunch: e.break_start && e.break_end ? { start: e.break_start, end: e.break_end } : undefined,
+      };
+    }
+    return map;
+  }, [extraDays]);
 
   const holidayMap = useMemo<Record<string, Holiday>>(() => {
     const y = cursor.getFullYear();
@@ -361,6 +375,8 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   const fabActions = [
     { label: 'Novo agendamento', icon: CalendarPlus, onClick: () => setQuickBook({ date: isoOf(view === 'day' ? cursor : today) }) },
     { label: 'Novo bloqueio de horário', icon: Lock, onClick: () => router.push('/dashboard/blocks') },
+    { label: 'Vender produto', icon: ShoppingBag, onClick: () => router.push('/dashboard/products?vender=1') },
+    { label: 'Abrir um dia extra', icon: CalendarClock, onClick: () => router.push(`/dashboard/availability?abrir=${isoOf(view === 'day' ? cursor : today)}`) },
     { label: 'Nova tarefa / lembrete', icon: NotebookPen, onClick: () => setSelectedISO(isoOf(view === 'day' ? cursor : today)) },
   ];
 
@@ -478,14 +494,14 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
 
           {view === 'day' && (
             <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} />
+            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} />
             </div>
           )}
           {view === 'month' && (
             <MonthView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} activeOf={activeOf} onSelectDay={setSelectedISO} dropProps={dropProps} dragOverISO={dragOverISO} />
           )}
           {view === 'week' && (
-            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} />
+            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} />
           )}
           {view === 'year' && (
             <YearView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} activeOf={activeOf} onPickMonth={(m: number) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />
@@ -784,6 +800,7 @@ const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holid
 
 /* ---------------- DIA (timeline por hora, estilo Google Agenda) ---------------- */
 const tmin = (t: string) => { const [h, m] = (t || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+const hhmmOf = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 const HOUR_H = 56;          // altura de 1 hora em px
 const PXM = HOUR_H / 60;    // px por minuto
 
@@ -791,6 +808,7 @@ const PXM = HOUR_H / 60;    // px por minuto
 // undefined = sem regras (não sombreia); null = dia fechado; senão minutos do dia.
 type WorkHours = { start: number; end: number } | null;
 type WorkMap = Record<number, WorkHours>;
+type ExtraMap = Record<string, { work: WorkHours; lunch?: { start: string; end: string } }>;
 
 // Faixas fora do expediente dentro da janela visível da timeline.
 const offHourRanges = (work: WorkHours | undefined, from: number, to: number): [number, number][] => {
@@ -821,7 +839,7 @@ const OffHoursBands: React.FC<{ ranges: [number, number][]; yOf: (m: number) => 
   </>
 );
 
-const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, activeOf, onSelectDay, onQuickBook, onMoveAppt }) => {
+const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt }) => {
   const iso = isoOf(cursor);
   const isToday = sameDay(cursor, today);
   const holiday = holidayMap[iso];
@@ -832,8 +850,10 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
   const timedBlocks = blocks.filter(b => b.block_type === 'custom_time' && b.start_time && b.end_time);
 
   // Horário de almoço deste dia da semana (se configurado na aba Disponibilidade).
-  const lunch: { start: string; end: string } | undefined = (lunchByWeekday || {})[cursor.getDay()];
-  const work: WorkHours | undefined = (workByWeekday || {})[cursor.getDay()];
+  // Com dia extra nesta data, vale o horário dele.
+  const extra: ExtraMap[string] | undefined = (extraByDate || {})[iso];
+  const lunch: { start: string; end: string } | undefined = extra ? extra.lunch : (lunchByWeekday || {})[cursor.getDay()];
+  const work: WorkHours | undefined = extra ? extra.work : (workByWeekday || {})[cursor.getDay()];
 
   // Separa tarefas com e sem horário
   const untimedTasks = dayTasks.filter(t => !t.due_time);
@@ -925,6 +945,15 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
       {untimedTasks.length > 0 && (
         <div className="px-5 py-3 border-b border-line space-y-1.5 bg-n-25">
           {untimedTasks.map((t) => <TaskChip key={t.id} task={t} onOpen={() => onSelectDay(iso)} />)}
+        </div>
+      )}
+
+      {extra?.work && !fullDayBlock && (
+        <div className="mx-5 my-4 flex items-center gap-2 text-body-sm text-ink bg-wine-50 rounded-chip px-3 py-2.5">
+          <CalendarPlus className="h-5 w-5 shrink-0 text-wine-700" aria-hidden />
+          <span>
+            <strong className="font-semibold text-heading">Dia extra</strong> — agenda aberta só nesta data, das {hhmmOf(extra.work.start)} às {hhmmOf(extra.work.end)}.
+          </span>
         </div>
       )}
 
@@ -1235,7 +1264,7 @@ const MobileAgendaChrome: React.FC<{
 };
 
 /* ---------------- SEMANA (grade de horários, colunas por dia) ---------------- */
-const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends }) => {
+const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends }) => {
   const ws = startOfWeek(cursor);
   const allDays = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const days = showWeekends ? allDays : allDays.filter(d => d.getDay() !== 0 && d.getDay() !== 6);
@@ -1247,7 +1276,7 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
     activeOf(apptByDate[iso]).forEach((a: Appointment) => collected.push(tmin(a.start_time), tmin(a.end_time)));
     (blockByDate[iso] || []).filter((b: TimeBlock) => b.start_time && b.end_time).forEach((b: TimeBlock) => collected.push(tmin(b.start_time!), tmin(b.end_time!)));
     (taskByDate[iso] || []).filter((t: Task) => t.due_time).forEach((t: Task) => collected.push(tmin(t.due_time!)));
-    const w: WorkHours | undefined = (workByWeekday || {})[d.getDay()];
+    const w: WorkHours | undefined = (extraByDate || {})[iso]?.work ?? (workByWeekday || {})[d.getDay()];
     if (w) collected.push(w.start, w.end);
   });
   let startHour = 7, endHour = 21;
@@ -1322,8 +1351,9 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
             const isToday = sameDay(d, today);
             const appts: Appointment[] = activeOf(apptByDate[iso]).slice().sort((a: Appointment, b: Appointment) => a.start_time.localeCompare(b.start_time));
             const blocks: TimeBlock[] = (blockByDate[iso] || []).filter((b: TimeBlock) => b.block_type === 'custom_time' && b.start_time && b.end_time);
-            const lunch = (lunchByWeekday || {})[d.getDay()];
-            const work: WorkHours | undefined = (workByWeekday || {})[d.getDay()];
+            const extra: ExtraMap[string] | undefined = (extraByDate || {})[iso];
+            const lunch = extra ? extra.lunch : (lunchByWeekday || {})[d.getDay()];
+            const work: WorkHours | undefined = extra ? extra.work : (workByWeekday || {})[d.getDay()];
             const tTasks: Task[] = (taskByDate[iso] || []).filter((t: Task) => t.due_time);
 
             const laneEnds: number[] = [];

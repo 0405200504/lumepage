@@ -1,7 +1,8 @@
 import {
   Professional, Profile, Service, AvailabilityRule,
   TimeBlock, Setting, Client, Appointment, AppointmentStatus, BlockType,
-  Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus
+  Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
+  ExtraDay, Product, ProductSale
 } from '@/types/database';
 
 // Declarar tipo global para persistência em memória durante o dev server
@@ -22,6 +23,9 @@ declare global {
   } | undefined;
   var __mockSalons: Salon[] | undefined;
   var __mockWaitlist: WaitlistEntry[] | undefined;
+  var __mockExtraDays: ExtraDay[] | undefined;
+  var __mockProducts: Product[] | undefined;
+  var __mockProductSales: ProductSale[] | undefined;
 }
 
 const DEFAULT_PROF_ID = 'b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2';
@@ -412,6 +416,62 @@ export const mockDb = {
   },
   deleteTimeBlock: (id: string) => {
     mockData.timeBlocks = mockData.timeBlocks.filter(b => b.id !== id);
+    return true;
+  },
+
+  // Dias extras (uma data aberta fora da semana)
+  getExtraDaysByProfessional: (profId: string): ExtraDay[] =>
+    (globalThis.__mockExtraDays ||= []).filter(e => e.professional_id === profId).sort((a, b) => a.date.localeCompare(b.date)),
+  upsertExtraDay: (data: Omit<ExtraDay, 'id' | 'created_at'>): ExtraDay => {
+    const list = (globalThis.__mockExtraDays ||= []);
+    const i = list.findIndex(e => e.professional_id === data.professional_id && e.date === data.date);
+    const row: ExtraDay = {
+      id: i >= 0 ? list[i].id : 'extra_' + Math.random().toString(36).substr(2, 9),
+      created_at: i >= 0 ? list[i].created_at : new Date().toISOString(),
+      ...data,
+    };
+    if (i >= 0) list[i] = row; else list.push(row);
+    return row;
+  },
+  deleteExtraDay: (id: string) => {
+    globalThis.__mockExtraDays = (globalThis.__mockExtraDays ||= []).filter(e => e.id !== id);
+    return true;
+  },
+
+  // Produtos e vendas de produto
+  getProductsByProfessional: (profId: string): Product[] =>
+    (globalThis.__mockProducts ||= []).filter(p => p.professional_id === profId).sort((a, b) => a.name.localeCompare(b.name)),
+  createProduct: (data: Omit<Product, 'id' | 'created_at' | 'updated_at'>): Product => {
+    const now = new Date().toISOString();
+    const row: Product = { id: 'prod_' + Math.random().toString(36).substr(2, 9), created_at: now, updated_at: now, ...data };
+    (globalThis.__mockProducts ||= []).push(row);
+    return row;
+  },
+  updateProduct: (id: string, patch: Partial<Product>): Product | null => {
+    const row = (globalThis.__mockProducts ||= []).find(p => p.id === id);
+    if (!row) return null;
+    Object.assign(row, patch, { updated_at: new Date().toISOString() });
+    return row;
+  },
+  deleteProduct: (id: string) => {
+    globalThis.__mockProducts = (globalThis.__mockProducts ||= []).filter(p => p.id !== id);
+    for (const s of (globalThis.__mockProductSales ||= [])) if (s.product_id === id) s.product_id = null;
+    return true;
+  },
+  adjustProductStock: (id: string, delta: number) => {
+    const row = (globalThis.__mockProducts ||= []).find(p => p.id === id);
+    if (row && row.stock !== null && row.stock !== undefined) row.stock = Math.max(0, row.stock + delta);
+  },
+  getProductSalesByProfessional: (profId: string): ProductSale[] =>
+    (globalThis.__mockProductSales ||= []).filter(s => s.professional_id === profId)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.created_at.localeCompare(a.created_at)),
+  createProductSale: (data: Omit<ProductSale, 'id' | 'created_at'>): ProductSale => {
+    const row: ProductSale = { id: 'sale_' + Math.random().toString(36).substr(2, 9), created_at: new Date().toISOString(), ...data };
+    (globalThis.__mockProductSales ||= []).push(row);
+    return row;
+  },
+  deleteProductSale: (id: string) => {
+    globalThis.__mockProductSales = (globalThis.__mockProductSales ||= []).filter(s => s.id !== id);
     return true;
   },
 

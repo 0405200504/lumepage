@@ -1,5 +1,6 @@
 import { dbService } from '../supabase/db';
 import { AvailabilityRule, TimeBlock, Appointment, Setting } from '@/types/database';
+import { ruleForDate } from './day-rule';
 
 /**
  * Converte string de horário "HH:MM" ou "HH:MM:SS" em minutos desde a meia-noite.
@@ -38,12 +39,12 @@ export async function getAvailableSlots(
   durationMinutes: number
 ): Promise<TimeSlot[]> {
   try {
-    // Dia da semana (split evita problema de fuso ao criar Date).
-    const parts = dateStr.split('-');
-    const weekday = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10)).getDay();
-
-    const rules = await dbService.getAvailabilityRulesByProfessional(professionalId);
-    const rule = rules.find(r => r.weekday === weekday && r.is_active);
+    // Horário que vale NESTA data: o dia extra, se houver; senão a regra da semana.
+    const [rules, extraDays] = await Promise.all([
+      dbService.getAvailabilityRulesByProfessional(professionalId),
+      dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+    ]);
+    const rule = ruleForDate(dateStr, rules, extraDays);
     if (!rule) return []; // Sem expediente neste dia
 
     const settings = await dbService.getSettingsByProfessional(professionalId);
@@ -179,10 +180,11 @@ export async function getDaysAvailability(
   if (!dateStrs.length) return result;
 
   try {
-    const [rules, settings, timeBlocks] = await Promise.all([
+    const [rules, settings, timeBlocks, extraDays] = await Promise.all([
       dbService.getAvailabilityRulesByProfessional(professionalId),
       dbService.getSettingsByProfessional(professionalId),
       dbService.getTimeBlocksByProfessional(professionalId),
+      dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
     ]);
 
     const sorted = [...dateStrs].sort();
@@ -205,9 +207,7 @@ export async function getDaysAvailability(
     }
 
     for (const dateStr of dateStrs) {
-      const p = dateStr.split('-');
-      const weekday = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10)).getDay();
-      const rule = rules.find(r => r.weekday === weekday && r.is_active);
+      const rule = ruleForDate(dateStr, rules, extraDays);
       if (!rule) { result[dateStr] = false; continue; }
       const slots = computeDaySlots(
         dateStr,
@@ -242,18 +242,17 @@ export async function getFreeCapacity(
   const result: Record<string, number> = {};
   if (!dateStrs.length) return result;
   try {
-    const [rules, settings, timeBlocks] = await Promise.all([
+    const [rules, settings, timeBlocks, extraDays] = await Promise.all([
       dbService.getAvailabilityRulesByProfessional(professionalId),
       dbService.getSettingsByProfessional(professionalId),
       dbService.getTimeBlocksByProfessional(professionalId),
+      dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
     ]);
     const sorted = [...dateStrs].sort();
     const appts = await dbService.getAppointmentsByProfessionalInRange(professionalId, sorted[0], sorted[sorted.length - 1]);
 
     for (const dateStr of dateStrs) {
-      const p = dateStr.split('-');
-      const weekday = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10)).getDay();
-      const rule = rules.find(r => r.weekday === weekday && r.is_active);
+      const rule = ruleForDate(dateStr, rules, extraDays);
       if (!rule) { result[dateStr] = 0; continue; }
       const slots = computeDaySlots(
         dateStr,

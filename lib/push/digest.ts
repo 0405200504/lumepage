@@ -1,5 +1,5 @@
 import { dbService } from '@/lib/supabase/db';
-import { appointmentRevenueCents, indexServices } from '@/lib/finance';
+import { appointmentRevenueCents, indexServices, productRevenueCents } from '@/lib/finance';
 import { isDemo } from '@/lib/demo';
 import { dailyRevenuePush, weeklyRevenuePush } from './messages';
 import { pushConfigured, pushToProfessional } from './send';
@@ -16,7 +16,8 @@ const isoOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.
  * passada depois das 21h envia, as outras veem a reserva em `push_digests`
  * (migração v44) e ficam quietas. Dia sem faturamento não manda nada.
  *
- * Faturamento = confirmados + concluídos pela data, a mesma regra da Início.
+ * Faturamento = confirmados + concluídos pela data, mais os produtos vendidos
+ * no dia — a mesma regra da Início.
  */
 export async function sendRevenueDigests(nowBR: Date): Promise<{ sent: number }> {
   if (nowBR.getHours() < DIGEST_HOUR || !pushConfigured()) return { sent: 0 };
@@ -36,17 +37,20 @@ export async function sendRevenueDigests(nowBR: Date): Promise<{ sent: number }>
     if (!pending.length || isDemo(professionalId)) continue;
 
     try {
-      const [professional, appointments, services] = await Promise.all([
+      const rangeStart = pending.includes('week') ? weekStartISO : todayISO;
+      const [professional, appointments, services, productSales] = await Promise.all([
         dbService.getProfessionalById(professionalId),
-        dbService.getBillableAppointmentsInRange(professionalId, pending.includes('week') ? weekStartISO : todayISO, todayISO),
+        dbService.getBillableAppointmentsInRange(professionalId, rangeStart, todayISO),
         dbService.getServicesByProfessional(professionalId),
+        dbService.getProductSalesInRange(professionalId, rangeStart, todayISO).catch(() => []),
       ]);
       if (!professional || professional.deleted_at) continue;
 
       const byId = indexServices(services);
       const total = (from: string) => appointments
         .filter(a => a.date >= from && a.date <= todayISO)
-        .reduce((s, a) => s + appointmentRevenueCents(a, byId), 0);
+        .reduce((s, a) => s + appointmentRevenueCents(a, byId), 0)
+        + productRevenueCents(productSales, from, todayISO);
 
       for (const kind of pending) {
         const cents = total(kind === 'week' ? weekStartISO : todayISO);

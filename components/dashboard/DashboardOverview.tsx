@@ -2,10 +2,10 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Appointment, Service } from '@/types/database';
+import { Appointment, ProductSale, Service } from '@/types/database';
 import { ArrowRight, ArrowUpRight, TrendingDown, TrendingUp, Minus } from 'lucide-react';
 import { statusMeta } from '@/lib/appointments/status';
-import { appointmentRevenueCents, indexServices } from '@/lib/finance';
+import { appointmentRevenueCents, indexServices, productRevenueCents, productSaleRevenueCents } from '@/lib/finance';
 import { toISO, compare } from '@/lib/analytics';
 import { Card } from '@/components/ui/Card';
 import { StatusPill } from '@/components/ui/StatusPill';
@@ -23,7 +23,11 @@ interface DashboardOverviewProps {
   slug: string;
   appointments: Appointment[];
   services: Service[];
+  /** Produtos vendidos: somam no faturamento pela data da venda. */
+  productSales?: ProductSale[];
 }
+
+const NO_SALES: ProductSale[] = [];
 
 type Period = 'hoje' | 'semana' | 'mes' | 'ano';
 
@@ -65,6 +69,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   slug,
   appointments,
   services,
+  productSales = NO_SALES,
 }) => {
   // Abre sempre no dia: é o número que a profissional quer ver ao entrar.
   const [period, setPeriod] = useState<Period>('hoje');
@@ -89,12 +94,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     [appointments],
   );
 
+  // Atendimentos + produtos vendidos: é o mesmo número de Contas e de Vendas.
   const revenueBetween = React.useCallback(
     (startIso: string, endIso: string) =>
       billable
         .filter((a) => a.date >= startIso && a.date <= endIso)
-        .reduce((sum, a) => sum + appointmentRevenueCents(a, byId), 0),
-    [billable, byId],
+        .reduce((sum, a) => sum + appointmentRevenueCents(a, byId), 0)
+      + productRevenueCents(productSales, startIso, endIso),
+    [billable, byId, productSales],
   );
 
   /* ---- Período selecionado, período anterior equivalente e a série ---- */
@@ -103,12 +110,19 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       const ontem = toISO(shiftDays(today, -1));
       // Por hora: mostra quanto já entrou ao longo do dia, acumulado.
       const doDia = billable.filter((a) => a.date === todayIso);
+      // Produto vendido hoje entra na hora em que a venda foi registrada
+      // (presa à janela do gráfico, 7h–21h).
+      const produtosDoDia = productSales.filter((p) => p.date === todayIso);
+      const horaDaVenda = (p: ProductSale) => Math.min(21, Math.max(7, new Date(p.created_at).getHours()));
       let acc = 0;
       const pontos: AreaPoint[] = [];
       for (let h = 7; h <= 21; h++) {
         acc += doDia
           .filter((a) => Number(a.start_time.slice(0, 2)) === h)
           .reduce((s, a) => s + appointmentRevenueCents(a, byId), 0);
+        acc += produtosDoDia
+          .filter((p) => horaDaVenda(p) === h)
+          .reduce((s, p) => s + productSaleRevenueCents(p), 0);
         pontos.push({ label: `${String(h).padStart(2, '0')}:00`, value: acc });
       }
       return { revenue: revenueBetween(todayIso, todayIso), previous: revenueBetween(ontem, ontem), series: pontos };
@@ -168,7 +182,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       ),
       series: pontos,
     };
-  }, [period, today, todayIso, billable, byId, revenueBetween]);
+  }, [period, today, todayIso, billable, byId, revenueBetween, productSales]);
 
   const delta = compare(revenue, previous);
 

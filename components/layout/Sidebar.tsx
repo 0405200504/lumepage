@@ -7,7 +7,7 @@ import {
   CalendarDays, CalendarRange, Clock, Settings, Sparkles, Lock,
   LayoutDashboard, LogOut, ExternalLink, Wallet, NotebookPen, Hourglass,
   MessageCircle, Smartphone, Bot, ShoppingBag, Contact, ClipboardList, Globe,
-  X, Mic, Rocket,
+  X, Mic, Rocket, Package,
 } from 'lucide-react';
 import { AI_ATTENDANCE_ENABLED } from '@/lib/whatsapp/flags';
 import { useToast } from '../ui/Toast';
@@ -74,6 +74,7 @@ const GROUPS: { title: string; links: NavLink[] }[] = [
       { href: '/dashboard/mais-clientes', label: 'Quero mais clientes', icon: Rocket },
       { href: '/dashboard/site', label: 'Minha Página', icon: Globe },
       { href: '/dashboard/services', label: 'Serviços', icon: Sparkles },
+      { href: '/dashboard/products', label: 'Produtos', icon: Package },
       { href: '/dashboard/availability', label: 'Disponibilidade', icon: Clock },
       { href: '/dashboard/blocks', label: 'Bloqueios', icon: Lock },
       { href: '/dashboard/settings', label: 'Configurações', icon: Settings },

@@ -13,6 +13,7 @@ export const SCREENS = {
   financeiro: '/dashboard/finance',
   vendas: '/dashboard/sales',
   servicos: '/dashboard/services',
+  produtos: '/dashboard/products',
   disponibilidade: '/dashboard/availability',
   bloqueios: '/dashboard/blocks',
   fichas: '/dashboard/anamnese',

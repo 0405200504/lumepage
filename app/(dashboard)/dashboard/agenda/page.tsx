@@ -15,7 +15,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [appointments, settings, timeBlocks, tasks, services, clients, availabilityRules] = await Promise.all([
+  const [appointments, settings, timeBlocks, tasks, services, clients, availabilityRules, extraDays] = await Promise.all([
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getSettingsByProfessional(professionalId),
     dbService.getTimeBlocksByProfessional(professionalId),
@@ -23,6 +23,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     dbService.getServicesByProfessional(professionalId),
     dbService.getClientsByProfessional(professionalId).catch(() => []),
     dbService.getAvailabilityRulesByProfessional(professionalId).catch(() => []),
+    dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
   ]);
 
   return (
@@ -37,6 +38,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       services={services}
       clients={clients}
       availabilityRules={availabilityRules}
+      extraDays={extraDays}
     />
   );
 }

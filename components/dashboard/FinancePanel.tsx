@@ -2,7 +2,7 @@
 
 import React, { useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Transaction, Appointment, TransactionType, FixedExpense, Service } from '@/types/database';
+import { Transaction, Appointment, TransactionType, FixedExpense, ProductSale, Service } from '@/types/database';
 import {
   ArrowDownLeft, ArrowUpRight, Plus, Trash2, X,
   Receipt, Wallet, TrendingUp, Calendar, Search, SlidersHorizontal,
@@ -15,7 +15,7 @@ import {
 } from '@/app/actions/crm';
 import { formatDateBR } from '@/lib/whatsapp';
 import { brl } from '@/lib/format';
-import { indexServices, appointmentRevenueCents } from '@/lib/finance';
+import { indexServices, appointmentRevenueCents, productSaleRevenueCents, productSaleCostCents } from '@/lib/finance';
 import {
   metricsForRange, compare, projectionForMonth, receivablesAging, inRange,
   byPaymentMethod, fixedChargesInRange, seriesForRange, DEFAULT_PAYMENT_RATES, PaymentRates, paymentLabel,
@@ -42,10 +42,13 @@ interface FinancePanelProps {
   appointments: Appointment[];
   fixedExpenses: FixedExpense[];
   services: Service[];
+  /** Produtos vendidos: entram como entrada no dia da venda (e o custo, como saída). */
+  productSales?: ProductSale[];
 }
 
 const EXPENSE_CATS = ['Produtos e materiais', 'Aluguel', 'Energia/Água/Internet', 'Marketing', 'Salários/Comissões', 'Impostos', 'Equipamentos', 'Outros'];
 const INCOME_CATS = ['Serviço avulso', 'Venda de produto', 'Pacote/Plano', 'Outros'];
+const NO_SALES: ProductSale[] = [];
 const DONUT_COLORS = ['#6B1525', '#8C2438', '#A94257', '#C66E84', '#DEA0B0', '#F0CBD5', '#CFCBCC', '#E3E0E1'];
 const RATES_KEY = 'lume-payment-rates';
 
@@ -65,7 +68,7 @@ type TabType = 'overview' | 'ledger' | 'receivables' | 'categories' | 'fixed';
 type DrillType = null | 'income' | 'expense' | 'profit' | 'receivable';
 
 export const FinancePanel: React.FC<FinancePanelProps> = ({
-  professionalId, transactions, appointments, fixedExpenses, services
+  professionalId, transactions, appointments, fixedExpenses, services, productSales = NO_SALES
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -125,6 +128,27 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
       })).filter(i => i.amount_cents > 0),
   [appointments, range, byId]);
 
+  // Produtos vendidos no período: a venda é uma entrada e o custo do que saiu
+  // da prateleira, uma saída — é assim que o lucro do produto aparece.
+  const periodProducts: LedgerItem[] = useMemo(() =>
+    productSales
+      .filter(s => inRange(s.date, range.start, range.end))
+      .flatMap(s => {
+        const what = `${s.quantity > 1 ? `${s.quantity}× ` : ''}${s.product_name}`;
+        const items: LedgerItem[] = [{
+          id: `sale-${s.id}`, kind: 'income', amount_cents: productSaleRevenueCents(s),
+          category: 'Venda de produto', description: s.client_name ? `${what} · ${s.client_name}` : what,
+          date: s.date, auto: true,
+        }];
+        const cost = productSaleCostCents(s);
+        if (cost > 0) items.push({
+          id: `sale-cost-${s.id}`, kind: 'expense', amount_cents: cost,
+          category: 'Custo de produto vendido', description: what, date: s.date, auto: true,
+        });
+        return items;
+      }).filter(i => i.amount_cents > 0),
+  [productSales, range]);
+
   const periodManual: LedgerItem[] = useMemo(() =>
     transactions.filter(t => inRange(t.date, range.start, range.end))
       .map(t => ({ id: t.id, kind: t.type, amount_cents: t.amount_cents, category: t.category, description: t.description, date: t.date })),
@@ -138,19 +162,19 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
   [fixedExpenses, range]);
 
   const periodItems = useMemo(
-    () => [...periodAuto, ...periodManual, ...periodFixed].sort((a, b) => b.date.localeCompare(a.date)),
-    [periodAuto, periodManual, periodFixed]
+    () => [...periodAuto, ...periodProducts, ...periodManual, ...periodFixed].sort((a, b) => b.date.localeCompare(a.date)),
+    [periodAuto, periodProducts, periodManual, periodFixed]
   );
 
   // Métricas — as contas fixas entram pela mesma regra do extrato acima.
   const resultFor = useCallback((r: DateRange) => {
-    const m = metricsForRange(appointments, transactions, [], byId, r);
+    const m = metricsForRange(appointments, transactions, [], byId, r, { productSales });
     const fixedTotal = fixedChargesInRange(fixedExpenses, r).reduce((sum, c) => sum + c.fixed.amount_cents, 0);
-    const income = m.grossRevenue + m.manualIncome;
-    const expense = m.variableCosts + m.fixedCosts + fixedTotal;
+    const income = m.grossRevenue + m.productRevenue + m.manualIncome;
+    const expense = m.variableCosts + m.productCosts + m.fixedCosts + fixedTotal;
     const profit = income - expense;
     return { income, expense, profit, margin: income > 0 ? (profit / income) * 100 : 0 };
-  }, [appointments, transactions, fixedExpenses, byId]);
+  }, [appointments, transactions, fixedExpenses, byId, productSales]);
 
   const current = useMemo(() => resultFor(range), [resultFor, range]);
   const previous = useMemo(() => resultFor(prevRange), [resultFor, prevRange]);
@@ -174,7 +198,8 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
       .filter(a => (a.status === 'completed' || a.status === 'confirmed'))
       .filter(a => { const [y, m] = a.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; })
       .reduce((s, a) => s + appointmentRevenueCents(a, byId), 0)
-      + transactions.filter(t => t.type === 'income').filter(t => { const [y, m] = t.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; }).reduce((s, t) => s + t.amount_cents, 0);
+      + transactions.filter(t => t.type === 'income').filter(t => { const [y, m] = t.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; }).reduce((s, t) => s + t.amount_cents, 0)
+      + productSales.filter(p => { const [y, m] = p.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; }).reduce((s, p) => s + productSaleRevenueCents(p), 0);
     const manualExpenseAll = transactions.filter(t => t.type === 'expense').filter(t => { const [y, m] = t.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; }).reduce((s, t) => s + t.amount_cents, 0);
     const fixedAll = fixedExpenses.filter(f => f.active).reduce((s, f) => {
       const c = new Date(f.created_at);
@@ -183,12 +208,12 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
       return s + f.amount_cents * (realIdx - startIdx + 1);
     }, 0);
     return incomeAll - manualExpenseAll - fixedAll;
-  }, [appointments, transactions, fixedExpenses, byId]);
+  }, [appointments, transactions, fixedExpenses, byId, productSales]);
 
   // Projeção & Pagamentos
   const projection = useMemo(() => projectionForMonth(appointments, byId), [appointments, byId]);
   const receivables = useMemo(() => receivablesAging(appointments, byId), [appointments, byId]);
-  const payments = useMemo(() => byPaymentMethod(appointments, byId, rates, range), [appointments, byId, rates, range]);
+  const payments = useMemo(() => byPaymentMethod(appointments, byId, rates, range, productSales), [appointments, byId, rates, range, productSales]);
   const totalPaymentGross = useMemo(() => payments.reduce((acc, p) => acc + p.gross, 0), [payments]);
 
   // Gráfico: o próprio período, dia a dia (ou semana/mês, se for longo). Um
@@ -197,18 +222,18 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     () => (period.kind === 'day' ? { start: addDays(period.start, -6), end: period.end } : range),
     [period, range]
   );
-  const chart = useMemo(() => seriesForRange(appointments, transactions, byId, chartRange), [appointments, transactions, byId, chartRange]);
+  const chart = useMemo(() => seriesForRange(appointments, transactions, byId, chartRange, productSales), [appointments, transactions, byId, chartRange, productSales]);
   const chartCaption = period.kind === 'day'
     ? `7 dias até ${rangeLabel({ start: period.start, end: period.start }, todayIso)}`
     : chart.granularity === 'day' ? 'Dia a dia' : chart.granularity === 'week' ? 'Semana a semana' : 'Mês a mês';
 
   // "Todo o período" do calendário: do primeiro ao último movimento.
   const allTime = useMemo<DateRange | null>(() => {
-    const dates = [...appointments.map(a => a.date), ...transactions.map(t => t.date)].filter(Boolean).sort();
+    const dates = [...appointments.map(a => a.date), ...transactions.map(t => t.date), ...productSales.map(p => p.date)].filter(Boolean).sort();
     if (!dates.length) return null;
     const last = dates[dates.length - 1];
     return { start: dates[0], end: last > todayIso ? last : todayIso };
-  }, [appointments, transactions, todayIso]);
+  }, [appointments, transactions, productSales, todayIso]);
 
   // Categorias
   const expenseByCat = useMemo(() => {

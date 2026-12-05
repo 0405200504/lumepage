@@ -1,4 +1,4 @@
-import { Appointment, Service } from '@/types/database';
+import { Appointment, ProductSale, Service } from '@/types/database';
 
 /** Índice rápido de serviços por id (para resolver multi-serviço e custos). */
 export type ServicesById = Record<string, Service | undefined>;
@@ -64,4 +64,31 @@ export function serviceRevenueCents(
       return y === year && m === month0 + 1;
     })
     .reduce((sum, a) => sum + appointmentRevenueCents(a, byId), 0);
+}
+
+/* ---------- Produtos vendidos ---------- */
+
+/** Receita (em centavos) de UMA venda de produto: quantidade × preço cobrado. */
+export function productSaleRevenueCents(sale: ProductSale): number {
+  return (sale.quantity || 0) * (sale.unit_price_cents || 0);
+}
+
+/** Custo (em centavos) de UMA venda de produto: quantidade × quanto ela pagou. */
+export function productSaleCostCents(sale: ProductSale): number {
+  return (sale.quantity || 0) * (sale.unit_cost_cents || 0);
+}
+
+/**
+ * Faturamento de produtos num intervalo de datas (inclusive). Produto vendido
+ * é dinheiro que entrou: conta pela data da venda, sem "confirmado/concluído".
+ * Somado ao de serviços, é o faturamento do Início, de Contas e de Vendas.
+ */
+export function productRevenueCents(sales: ProductSale[], start?: string, end?: string): number {
+  let total = 0;
+  for (const s of sales) {
+    if (start && s.date < start) continue;
+    if (end && s.date > end) continue;
+    total += productSaleRevenueCents(s);
+  }
+  return total;
 }

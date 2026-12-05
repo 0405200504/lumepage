@@ -5,7 +5,7 @@ import {
   TimeBlock, Setting, Client, Appointment, AppointmentStatus,
   Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
   WhatsAppSettings, WhatsAppConversation, GoogleCalendarConnection,
-  AnamnesisForm, AnamnesisResponse
+  AnamnesisForm, AnamnesisResponse, ExtraDay, Product, ProductSale
 } from '@/types/database';
 import type { ProfessionalSite, SiteConfig, SiteStatus } from '@/types/site';
 import { syncAppointmentToGoogle } from '@/lib/google/calendar';
@@ -41,6 +41,8 @@ function isMissingColumn(error: { code?: string; message?: string } | null): boo
 /** Colunas de professionals que dependem de migração manual. Se o banco ainda
  *  não as tem, a escrita repete sem elas em vez de derrubar a operação. */
 const OPTIONAL_PRO_COLUMNS = ['onboarding_completed_at', 'tour_completed_at'] as const;
+
+const PRODUCTS_MIGRATION_HINT = 'Os produtos ainda não foram ativados nesta conta. Rode supabase/migration_v52_products.sql no Supabase.';
 
 function warnMigration(table: string) {
   console.warn(`[${table}] Tabela ausente — rode supabase/migration_v3.sql no Supabase para ativar o módulo.`);
@@ -484,6 +486,54 @@ export const dbService = {
       return true;
     }
     return mockDb.deleteTimeBlock(id);
+  },
+
+  // ===================== DIAS EXTRAS (uma data aberta fora da semana) — migração v51 =====================
+  // Sem a tabela, a leitura devolve [] e a agenda segue só com o horário da semana.
+  getExtraDaysByProfessional: async (profId: string): Promise<ExtraDay[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('availability_extra_days')
+        .select('*')
+        .eq('professional_id', profId)
+        .order('date');
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getExtraDaysByProfessional(profId);
+  },
+
+  // Uma data só tem um dia extra: abrir de novo a mesma data troca o horário.
+  upsertExtraDay: async (data: Omit<ExtraDay, 'id' | 'created_at'>): Promise<ExtraDay> => {
+    if (isSupabaseConfigured) {
+      const { data: result, error } = await getDb()
+        .from('availability_extra_days')
+        .upsert(data, { onConflict: 'professional_id,date' })
+        .select()
+        .single();
+      if (error) {
+        if (isMissingTable(error)) throw new Error('O dia extra ainda não foi ativado nesta conta. Rode supabase/migration_v51_extra_days.sql no Supabase.');
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.upsertExtraDay(data);
+  },
+
+  deleteExtraDay: async (id: string, professionalId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb()
+        .from('availability_extra_days')
+        .delete()
+        .eq('id', id)
+        .eq('professional_id', professionalId);
+      if (error && !isMissingTable(error)) throw error;
+      return true;
+    }
+    return mockDb.deleteExtraDay(id);
   },
 
   // Settings
@@ -1266,6 +1316,158 @@ export const dbService = {
       return true;
     }
     return mockDb.deleteFixedExpense(id);
+  },
+
+  // ===================== PRODUTOS E VENDAS DE PRODUTO — migração v52 =====================
+  // Sem as tabelas, as leituras devolvem [] (o faturamento segue só com serviços)
+  // e as escritas avisam que falta a migração.
+  getProductsByProfessional: async (profId: string): Promise<Product[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('products')
+        .select('*')
+        .eq('professional_id', profId)
+        .order('name');
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getProductsByProfessional(profId);
+  },
+
+  createProduct: async (data: Omit<Product, 'id' | 'created_at' | 'updated_at'>): Promise<Product> => {
+    if (isSupabaseConfigured) {
+      const { data: result, error } = await getDb().from('products').insert(data).select().single();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(PRODUCTS_MIGRATION_HINT);
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.createProduct(data);
+  },
+
+  // UPDATE escopado por id + professional_id: só edita os PRÓPRIOS produtos.
+  updateProduct: async (
+    id: string,
+    professionalId: string,
+    patch: Partial<Pick<Product, 'name' | 'description' | 'price_cents' | 'cost_cents' | 'stock' | 'is_active'>>,
+  ): Promise<Product | null> => {
+    if (isSupabaseConfigured) {
+      const { data: result, error } = await getDb()
+        .from('products')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('professional_id', professionalId)
+        .select()
+        .maybeSingle();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(PRODUCTS_MIGRATION_HINT);
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.updateProduct(id, patch);
+  },
+
+  // As vendas já feitas ficam (product_id vira NULL; nome e valores estão na venda).
+  deleteProduct: async (id: string, professionalId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb().from('products').delete().eq('id', id).eq('professional_id', professionalId);
+      if (error && !isMissingTable(error)) throw error;
+      return true;
+    }
+    return mockDb.deleteProduct(id);
+  },
+
+  getProductSalesByProfessional: async (profId: string): Promise<ProductSale[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_sales')
+        .select('*')
+        .eq('professional_id', profId)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getProductSalesByProfessional(profId);
+  },
+
+  getProductSalesInRange: async (profId: string, startDate: string, endDate: string): Promise<ProductSale[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_sales')
+        .select('*')
+        .eq('professional_id', profId)
+        .gte('date', startDate)
+        .lte('date', endDate);
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getProductSalesByProfessional(profId).filter(s => s.date >= startDate && s.date <= endDate);
+  },
+
+  getProductSaleById: async (id: string, professionalId: string): Promise<ProductSale | null> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_sales').select('*').eq('id', id).eq('professional_id', professionalId).maybeSingle();
+      if (error) {
+        if (isMissingTable(error)) return null;
+        throw error;
+      }
+      return data;
+    }
+    return mockDb.getProductSalesByProfessional(professionalId).find(s => s.id === id) || null;
+  },
+
+  // Uma venda pode levar vários produtos: grava todas as linhas de uma vez.
+  createProductSales: async (rows: Omit<ProductSale, 'id' | 'created_at'>[]): Promise<ProductSale[]> => {
+    if (!rows.length) return [];
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('product_sales').insert(rows).select();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(PRODUCTS_MIGRATION_HINT);
+        throw error;
+      }
+      return data || [];
+    }
+    return rows.map(r => mockDb.createProductSale(r));
+  },
+
+  deleteProductSale: async (id: string, professionalId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb().from('product_sales').delete().eq('id', id).eq('professional_id', professionalId);
+      if (error && !isMissingTable(error)) throw error;
+      return true;
+    }
+    return mockDb.deleteProductSale(id);
+  },
+
+  // Soma (venda desfeita) ou tira (venda feita) do estoque. Produto sem controle
+  // de estoque (stock NULL) fica como está; o estoque não desce abaixo de zero.
+  adjustProductStock: async (id: string, professionalId: string, delta: number): Promise<void> => {
+    if (!delta) return;
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('products').select('stock').eq('id', id).eq('professional_id', professionalId).maybeSingle();
+      if (error || !data || data.stock === null || data.stock === undefined) return;
+      const next = Math.max(0, Number(data.stock) + delta);
+      const { error: upErr } = await getDb()
+        .from('products').update({ stock: next, updated_at: new Date().toISOString() })
+        .eq('id', id).eq('professional_id', professionalId);
+      if (upErr) console.warn('[produtos] ajuste de estoque falhou:', upErr.message);
+      return;
+    }
+    mockDb.adjustProductStock(id, delta);
   },
 
   // ===================== ADMIN (LEITURAS GLOBAIS DA PLATAFORMA) =====================

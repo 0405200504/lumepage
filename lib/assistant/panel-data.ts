@@ -1,10 +1,13 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import { dbService } from '@/lib/supabase/db';
-import { appointmentRevenueCents, indexServices, type ServicesById } from '@/lib/finance';
+import {
+  appointmentRevenueCents, indexServices, productRevenueCents, productSaleCostCents, productSaleRevenueCents,
+  type ServicesById,
+} from '@/lib/finance';
 import {
   byPaymentMethod, clientRecurrence, compare, DEFAULT_PAYMENT_RATES, funnel, metricsForRange, monthRange,
-  projectionForMonth, receivablesAging, serviceStats, topClientsBySpend, type DateRange,
+  productStats, projectionForMonth, receivablesAging, serviceStats, topClientsBySpend, type DateRange,
 } from '@/lib/analytics';
 import { formatServiceNames, resolveAppointmentServices } from '@/lib/appointments/services';
 import { professionalCan } from '@/lib/subscription/guard';
@@ -78,6 +81,10 @@ async function blockedBy(professionalId: string, capability: Capability) {
     motivo: `O recurso "${CAPABILITY_LABEL[capability]}" faz parte do plano ${PLAN_LABEL[requiredPlan(capability)]}.`,
   };
 }
+
+/** Produtos vendidos (requer a migração v52; sem ela, lista vazia). */
+const loadProductSales = (professionalId: string) =>
+  dbService.getProductSalesByProfessional(professionalId).catch(() => []);
 
 async function loadCore(professionalId: string) {
   const [appointments, services] = await Promise.all([
@@ -155,7 +162,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
     // ===== INÍCIO: faturamento, só dos períodos perguntados =====
     getRevenue: tool({
       description:
-        'FATURAMENTO (tela Início): quanto ela faturou. Peça SÓ os períodos da pergunta: hoje, ontem, ultimos_7_dias, ' +
+        'FATURAMENTO (tela Início): quanto ela faturou, somando atendimentos e produtos vendidos. Peça SÓ os períodos da pergunta: hoje, ontem, ultimos_7_dias, ' +
         'semana_atual (desde domingo), mes (até hoje, com o confirmado até o fim do mês), ano (até hoje), total (desde o começo) ' +
         'e ultimos_12_meses (mês a mês, para "melhor mês" ou evolução). Para outro intervalo, passe from/to. ' +
         'Cada período vem comparado ao anterior.',
@@ -166,22 +173,27 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         to: z.string().optional().describe('Fim de outro intervalo, YYYY-MM-DD'),
       }),
       execute: async ({ periods, from, to }) => {
-        const { appointments, byId } = await loadCore(professionalId);
+        const [{ appointments, byId }, productSales] = await Promise.all([
+          loadCore(professionalId), loadProductSales(professionalId),
+        ]);
         const t = todayISO;
         const [y, m, d] = t.split('-').map(Number);
         const billable = appointments.filter(isBillable);
         const cents = (a: Appointment) => appointmentRevenueCents(a, byId);
+        // total = atendimentos + produtos vendidos; o ticket médio é só dos atendimentos.
         const sum = (start: string, end: string) => {
-          let total = 0, n = 0;
-          for (const a of billable) if (a.date >= start && a.date <= end) { total += cents(a); n++; }
-          return { total, n };
+          let servicos = 0, n = 0;
+          for (const a of billable) if (a.date >= start && a.date <= end) { servicos += cents(a); n++; }
+          const produtos = productRevenueCents(productSales, start, end);
+          return { total: servicos + produtos, servicos, produtos, n };
         };
         const periodo = (start: string, end: string, prevStart?: string, prevEnd?: string) => {
           const cur = sum(start, end);
           const out: Record<string, unknown> = {
             de: start, ate: end, faturado: reais(cur.total), atendimentos: cur.n,
-            ticket_medio: reais(cur.n ? cur.total / cur.n : 0),
+            ticket_medio: reais(cur.n ? cur.servicos / cur.n : 0),
           };
+          if (cur.produtos) out.dos_quais_em_produtos = reais(cur.produtos);
           if (prevStart && prevEnd) {
             const prev = sum(prevStart, prevEnd);
             out.anterior = { de: prevStart, ate: prevEnd, faturado: reais(prev.total) };
@@ -197,7 +209,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         const pedidos = new Set(periods?.length ? periods : (from && to ? [] : ['mes']));
 
         const out: Record<string, unknown> = {
-          regra: 'Faturamento = atendimentos confirmados + concluídos, pela data do atendimento (igual à tela Início).',
+          regra: 'Faturamento = atendimentos confirmados + concluídos, pela data do atendimento, mais os produtos vendidos, pela data da venda (igual à tela Início).',
         };
         if (from && to) out.periodo_pedido = periodo(from, to);
         if (pedidos.has('hoje')) out.hoje = periodo(t, t, ontem, ontem);
@@ -217,7 +229,8 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         }
         if (pedidos.has('ano')) out.ano_ate_hoje = periodo(`${y}-01-01`, t, `${y - 1}-01-01`, sameDayIn(y - 1, m, d));
         if (pedidos.has('total')) {
-          const primeira = billable.reduce<string | null>((min, a) => (a.date <= t && (!min || a.date < min) ? a.date : min), null);
+          const primeira = [...billable.map(a => a.date), ...productSales.map(p => p.date)]
+            .reduce<string | null>((min, date) => (date <= t && (!min || date < min) ? date : min), null);
           out.total_desde_o_comeco = primeira ? periodo(primeira, t) : { faturado: 0, atendimentos: 0 };
         }
         if (pedidos.has('ultimos_12_meses')) {
@@ -235,7 +248,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
     // ===== CONTAS: financeiro do mês ou período + situação de agora =====
     getFinanceReport: tool({
       description:
-        'Financeiro (tela Contas) de um mês ou período: entradas (atendimentos + lançamentos), saídas (insumos, contas fixas e despesas lançadas), ' +
+        'Financeiro (tela Contas) de um mês ou período: entradas (atendimentos + produtos vendidos + lançamentos), saídas (insumos, custo dos produtos vendidos, contas fixas e despesas lançadas), ' +
         'lucro líquido, margem, ticket médio, situação dos atendimentos, perdas com cancelamentos e faltas, formas de pagamento e despesas por categoria, ' +
         'comparado ao mês anterior. Sem parâmetros: mês atual. Saldo acumulado, contas a receber (vencidos e a vencer) e projeção do mês ' +
         'só vêm com include_current_status (use só se ela perguntar disso).',
@@ -247,11 +260,12 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           .describe('true só se ela perguntar de saldo, contas a receber/vencidos ou projeção do mês'),
       }),
       execute: async ({ month, from, to, include_current_status }) => {
-        const [appointments, services, transactions, fixed] = await Promise.all([
+        const [appointments, services, transactions, fixed, productSales] = await Promise.all([
           dbService.getAppointmentsByProfessional(professionalId),
           dbService.getServicesByProfessional(professionalId),
           dbService.getTransactionsByProfessional(professionalId),
           dbService.getFixedExpensesByProfessional(professionalId),
+          loadProductSales(professionalId),
         ]);
         const byId = indexServices(services);
 
@@ -268,10 +282,10 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
 
         const numbers = (r: DateRange) => {
           // Sem contas fixas aqui: elas entram mês a mês logo abaixo, como na tela.
-          const mt = metricsForRange(appointments, transactions, [], byId, r);
+          const mt = metricsForRange(appointments, transactions, [], byId, r, { productSales });
           const fixas = fixedTotalCents(fixed, r);
-          const entradas = mt.grossRevenue + mt.manualIncome;
-          const saidas = mt.variableCosts + mt.fixedCosts + fixas;
+          const entradas = mt.grossRevenue + mt.productRevenue + mt.manualIncome;
+          const saidas = mt.variableCosts + mt.productCosts + mt.fixedCosts + fixas;
           return { mt, fixas, entradas, saidas, lucro: entradas - saidas };
         };
         const cur = numbers(range);
@@ -291,6 +305,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           const saldo =
             appointments.filter(a => isBillable(a) && upToNow(a.date)).reduce((s, a) => s + appointmentRevenueCents(a, byId), 0)
             + transactions.filter(tx => tx.type === 'income' && upToNow(tx.date)).reduce((s, tx) => s + tx.amount_cents, 0)
+            + productSales.filter(p => upToNow(p.date)).reduce((s, p) => s + productSaleRevenueCents(p), 0)
             - transactions.filter(tx => tx.type === 'expense' && upToNow(tx.date)).reduce((s, tx) => s + tx.amount_cents, 0)
             - fixed.filter(f => f.active).reduce((s, f) => {
               const start = monthIdx(spDate(f.created_at));
@@ -321,9 +336,13 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
 
         return {
           periodo: { de: range.start, ate: range.end },
-          entradas: { atendimentos: reais(cur.mt.grossRevenue), lancamentos: reais(cur.mt.manualIncome), total: reais(cur.entradas) },
+          entradas: {
+            atendimentos: reais(cur.mt.grossRevenue), produtos_vendidos: reais(cur.mt.productRevenue),
+            lancamentos: reais(cur.mt.manualIncome), total: reais(cur.entradas),
+          },
           saidas: {
             insumos_dos_atendimentos: reais(cur.mt.variableCosts),
+            custo_dos_produtos_vendidos: reais(cur.mt.productCosts),
             contas_fixas: reais(cur.fixas),
             despesas_lancadas: reais(cur.mt.fixedCosts),
             total: reais(cur.saidas),
@@ -338,8 +357,8 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
             aguardando_confirmacao: cur.mt.pending, cancelados: cur.mt.cancelled, faltas: cur.mt.noShow,
           },
           perdido_com_cancelamentos_e_faltas: reais(cur.mt.lostRevenue),
-          formas_de_pagamento: byPaymentMethod(appointments, byId, DEFAULT_PAYMENT_RATES, range)
-            .map(p => ({ forma: p.label, valor: reais(p.gross), atendimentos: p.count })),
+          formas_de_pagamento: byPaymentMethod(appointments, byId, DEFAULT_PAYMENT_RATES, range, productSales)
+            .map(p => ({ forma: p.label, valor: reais(p.gross), quantidade: p.count })),
           despesas_por_categoria: [...despesas.entries()].sort((a, b) => b[1] - a[1])
             .map(([categoria, v]) => ({ categoria, valor: reais(v) })),
           ...(prevRange ? (() => {
@@ -387,7 +406,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
     // ===== VENDAS (plano Pro) =====
     getSalesReport: tool({
       description:
-        'Relatório de Vendas: faturamento, quantidade e ticket médio, serviços (do que mais faturou ao que menos, com quantas vezes cada), clientes que mais gastaram no período, ' +
+        'Relatório de Vendas: faturamento (atendimentos + produtos), quantidade e ticket médio, serviços (do que mais faturou ao que menos, com quantas vezes cada), produtos mais vendidos, clientes que mais gastaram no período, ' +
         'recorrência (novas x que voltaram, taxa de retorno, intervalo médio entre visitas, gasto médio por cliente) e funil. ' +
         'period: mes (padrão), ano ou tudo; ou um período com from/to.',
       parameters: z.object({
@@ -398,7 +417,9 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
       execute: async ({ period, from, to }) => {
         const blocked = await blockedBy(professionalId, 'sales');
         if (blocked) return blocked;
-        const { appointments, services, byId } = await loadCore(professionalId);
+        const [{ appointments, services, byId }, productSales] = await Promise.all([
+          loadCore(professionalId), loadProductSales(professionalId),
+        ]);
         const [y, m] = todayISO.split('-').map(Number);
         let range: DateRange;
         let prevRange: DateRange | null = null;
@@ -410,8 +431,11 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         const sales = appointments.filter(isBillable);
         const total = (r: DateRange) => {
           const list = sales.filter(a => a.date >= r.start && a.date <= r.end);
-          return { cents: list.reduce((s, a) => s + appointmentRevenueCents(a, byId), 0), n: list.length };
+          const servicos = list.reduce((s, a) => s + appointmentRevenueCents(a, byId), 0);
+          const produtos = productRevenueCents(productSales, r.start, r.end);
+          return { cents: servicos + produtos, servicos, produtos, n: list.length };
         };
+        const prods = productStats(productSales, range);
         const cur = total(range);
         const rec = clientRecurrence(appointments, byId, range);
         const fun = funnel(appointments, range);
@@ -419,14 +443,21 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           periodo: period === 'tudo' && !from ? 'desde o começo' : { de: range.start, ate: range.end },
           faturado: reais(cur.cents),
           vendas: cur.n,
-          ticket_medio: reais(cur.n ? cur.cents / cur.n : 0),
+          ticket_medio: reais(cur.n ? cur.servicos / cur.n : 0),
+          ...(prods.length ? {
+            produtos: {
+              faturado: reais(cur.produtos),
+              unidades: prods.reduce((s, p) => s + p.units, 0),
+              mais_vendidos: prods.slice(0, 10).map(p => ({ produto: p.name, unidades: p.units, faturado: reais(p.revenue) })),
+            },
+          } : {}),
           ...(prevRange ? (() => {
             const p = total(prevRange);
             return { periodo_anterior: { faturado: reais(p.cents), vendas: p.n, variacao_pct: p.cents ? pct1(compare(cur.cents, p.cents).deltaPct) : null } };
           })() : {}),
           servicos_do_que_mais_faturou: serviceStats(appointments, services, byId, range).slice(0, 10)
             .map(r => ({ servico: r.name, vezes: r.count, faturado: reais(r.revenue), participacao_pct: pct1(r.share) })),
-          clientes_que_mais_gastaram: topClientsBySpend(appointments, byId, range, 10)
+          clientes_que_mais_gastaram: topClientsBySpend(appointments, byId, range, 10, productSales)
             .map(r => ({ cliente: r.name, visitas: r.visits, gasto: reais(r.spent) })),
           recorrencia: {
             clientes_atendidas: rec.newClients + rec.returning,
@@ -661,17 +692,63 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
       },
     }),
 
+    // ===== PRODUTOS (o que ela vende além do serviço) =====
+    getProducts: tool({
+      description:
+        'Produtos que ela vende (tela Produtos): catálogo com preço, custo, estoque e se está à venda; e as vendas de produto de um período, ' +
+        'com total, unidades, lucro, os mais vendidos e as últimas vendas. Sem período: mês atual.',
+      parameters: z.object({
+        from: z.string().optional().describe('Data inicial das vendas, YYYY-MM-DD'),
+        to: z.string().optional().describe('Data final das vendas, YYYY-MM-DD'),
+      }),
+      execute: async ({ from, to }) => {
+        const [products, sales] = await Promise.all([
+          dbService.getProductsByProfessional(professionalId).catch(() => []),
+          loadProductSales(professionalId),
+        ]);
+        const [y, m] = todayISO.split('-').map(Number);
+        const def = monthRange(y, m - 1);
+        const range: DateRange = { start: from || def.start, end: to || def.end };
+        const noPeriodo = sales.filter(s => s.date >= range.start && s.date <= range.end);
+        const faturado = noPeriodo.reduce((s, x) => s + productSaleRevenueCents(x), 0);
+        const custo = noPeriodo.reduce((s, x) => s + productSaleCostCents(x), 0);
+        return {
+          catalogo: products.map(p => compact({
+            produto: p.name,
+            preco: reais(p.price_cents),
+            custo: p.cost_cents ? reais(p.cost_cents) : null,
+            estoque: p.stock === null ? 'não controla' : p.stock,
+            a_venda: p.is_active,
+          })),
+          vendas: {
+            de: range.start, ate: range.end,
+            faturado: reais(faturado),
+            unidades: noPeriodo.reduce((s, x) => s + x.quantity, 0),
+            lucro: custo ? reais(faturado - custo) : null,
+            mais_vendidos: productStats(sales, range).slice(0, 10)
+              .map(p => ({ produto: p.name, unidades: p.units, faturado: reais(p.revenue) })),
+            ultimas: noPeriodo.slice(0, 20).map(s => compact({
+              data: s.date, produto: s.product_name, quantidade: s.quantity,
+              valor: reais(productSaleRevenueCents(s)), cliente: s.client_name || '', pagamento: s.payment_method || '',
+            })),
+          },
+        };
+      },
+    }),
+
     getAvailability: tool({
       description:
         'Dias e horários de atendimento (tela Disponibilidade), com pausa, intervalo entre horários e folga entre atendimentos, ' +
+        'os dias extras (datas abertas só naquele dia, fora do horário da semana), ' +
         'mais as regras de agendamento: antecedência mínima, até quantos dias a agenda fica aberta, confirmação, sinal e link de agendamento. ' +
         'Para horários LIVRES num dia, use checkAvailability.',
       parameters: z.object({}),
       execute: async () => {
-        const [rules, settings, prof] = await Promise.all([
+        const [rules, settings, prof, extraDays] = await Promise.all([
           dbService.getAvailabilityRulesByProfessional(professionalId),
           dbService.getSettingsByProfessional(professionalId).catch(() => null),
           dbService.getProfessionalById(professionalId),
+          dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
         ]);
         const dias = [1, 2, 3, 4, 5, 6, 0].map(wd => {
           const r = rules.find(x => x.weekday === wd);
@@ -688,6 +765,14 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         });
         return compact({
           dias,
+          // Datas abertas fora da semana (ou com horário diferente só naquele dia).
+          dias_extras: extraDays.filter(e => e.date >= todayISO).slice(0, 30).map(e => compact({
+            data: e.date,
+            dia_semana: WEEKDAYS[weekdayOf(e.date)],
+            das: hhmm(e.start_time),
+            ate: hhmm(e.end_time),
+            pausa: e.break_start && e.break_end ? `${hhmm(e.break_start)}–${hhmm(e.break_end)}` : '',
+          })),
           regras_de_agendamento: settings ? compact({
             confirmacao: settings.confirmation_mode === 'automatic' ? 'automática' : 'manual (ela confirma cada pedido)',
             antecedencia_minima_horas: settings.min_notice_hours,

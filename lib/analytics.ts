@@ -1,5 +1,8 @@
-import { Appointment, Transaction, FixedExpense, Service } from '@/types/database';
-import { appointmentRevenueCents, appointmentCostCents, indexServices, ServicesById } from '@/lib/finance';
+import { Appointment, Transaction, FixedExpense, ProductSale, Service } from '@/types/database';
+import {
+  appointmentRevenueCents, appointmentCostCents, indexServices, ServicesById,
+  productSaleRevenueCents, productSaleCostCents,
+} from '@/lib/finance';
 
 /* =========================================================================
    Camada de agregação — funções PURAS reutilizadas por Financeiro e Vendas.
@@ -29,6 +32,9 @@ export interface RangeMetrics {
   variableCosts: number;     // insumos dos atendimentos faturados
   fixedCosts: number;        // contas fixas + despesas manuais do período
   manualIncome: number;      // entradas manuais (transações income)
+  productRevenue: number;    // produtos vendidos (quantidade × preço cobrado)
+  productCosts: number;      // custo dos produtos vendidos
+  productUnits: number;      // unidades de produto vendidas
   netProfit: number;         // lucro líquido
   margin: number;            // margem % (0..100)
   ticket: number;            // ticket médio (sobre faturados)
@@ -42,7 +48,7 @@ export function metricsForRange(
   fixed: FixedExpense[],
   byId: ServicesById,
   range: DateRange,
-  opts?: { monthsInRange?: number },
+  opts?: { monthsInRange?: number; productSales?: ProductSale[] },
 ): RangeMetrics {
   const within = (iso: string) => inRange(iso, range.start, range.end);
   const appts = appointments.filter(a => within(a.date));
@@ -69,13 +75,20 @@ export function metricsForRange(
   const fixedMonthly = fixed.filter(f => f.active).reduce((s, f) => s + f.amount_cents, 0);
   const fixedCosts = fixedMonthly * months + manualExpense;
 
-  const totalIncome = grossRevenue + manualIncome;
-  const netProfit = totalIncome - variableCosts - fixedCosts;
+  // Produtos vendidos no período: entram pela data da venda.
+  const sold = (opts?.productSales ?? []).filter(s => within(s.date));
+  const productRevenue = sold.reduce((s, x) => s + productSaleRevenueCents(x), 0);
+  const productCosts = sold.reduce((s, x) => s + productSaleCostCents(x), 0);
+  const productUnits = sold.reduce((s, x) => s + (x.quantity || 0), 0);
+
+  const totalIncome = grossRevenue + productRevenue + manualIncome;
+  const netProfit = totalIncome - variableCosts - productCosts - fixedCosts;
   const margin = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
   const ticket = billed.length ? Math.round(grossRevenue / billed.length) : 0;
 
   return {
     grossRevenue, realized, predicted, lostRevenue, variableCosts, fixedCosts, manualIncome,
+    productRevenue, productCosts, productUnits,
     netProfit, margin, ticket, count: billed.length,
     completed: completed.length, confirmed: confirmed.length, cancelled: cancelled.length,
     noShow: noShow.length, pending: pending.length,
@@ -204,8 +217,16 @@ export function byPaymentMethod(
   byId: ServicesById,
   rates: PaymentRates,
   range?: DateRange,
+  productSales: ProductSale[] = [],
 ): PaymentBreakdownRow[] {
   const map: Record<string, { gross: number; count: number }> = {};
+  for (const s of productSales) {
+    if (range && !inRange(s.date, range.start, range.end)) continue;
+    const key = (s.payment_method || '').toLowerCase();
+    if (!map[key]) map[key] = { gross: 0, count: 0 };
+    map[key].gross += productSaleRevenueCents(s);
+    map[key].count++;
+  }
   for (const a of appointments) {
     if (a.status !== 'completed' && a.status !== 'confirmed') continue;
     if (range && !inRange(a.date, range.start, range.end)) continue;
@@ -280,8 +301,21 @@ export function clientRecurrence(
 
 /** Ranking de clientes por valor gasto no intervalo. */
 export interface ClientRankRow { key: string; name: string; spent: number; visits: number }
-export function topClientsBySpend(appointments: Appointment[], byId: ServicesById, range: DateRange, limit = 10): ClientRankRow[] {
+export function topClientsBySpend(
+  appointments: Appointment[], byId: ServicesById, range: DateRange, limit = 10,
+  productSales: ProductSale[] = [],
+): ClientRankRow[] {
   const map = new Map<string, ClientRankRow>();
+  // Produtos comprados somam no gasto da cliente (sem contar como visita).
+  // Venda sem cliente informada fica de fora do ranking.
+  for (const s of productSales) {
+    if (!inRange(s.date, range.start, range.end)) continue;
+    const k = (s.client_id || s.client_name || '').toString();
+    if (!k) continue;
+    const row = map.get(k) ?? { key: k, name: s.client_name || 'Cliente', spent: 0, visits: 0 };
+    row.spent += productSaleRevenueCents(s);
+    map.set(k, row);
+  }
   for (const a of appointments) {
     if (!APPROVED(a) || !inRange(a.date, range.start, range.end)) continue;
     const k = clientKey(a); if (!k) continue;
@@ -358,6 +392,33 @@ export function serviceStats(
     .sort((a, b) => b.revenue - a.revenue);
 }
 
+/* ---------- Análise por produto ---------- */
+
+export interface ProductStatsRow {
+  key: string; name: string; units: number; revenue: number; cost: number; profit: number; share: number;
+}
+
+/** Produtos vendidos no intervalo, do que mais faturou ao que menos. Agrupa
+ *  pelo produto (ou pelo nome, se o produto já foi apagado do catálogo). */
+export function productStats(productSales: ProductSale[], range: DateRange): ProductStatsRow[] {
+  const map = new Map<string, Omit<ProductStatsRow, 'share' | 'profit'>>();
+  let total = 0;
+  for (const s of productSales) {
+    if (!inRange(s.date, range.start, range.end)) continue;
+    const key = s.product_id || `nome:${s.product_name}`;
+    const row = map.get(key) ?? { key, name: s.product_name, units: 0, revenue: 0, cost: 0 };
+    const revenue = productSaleRevenueCents(s);
+    row.units += s.quantity || 0;
+    row.revenue += revenue;
+    row.cost += productSaleCostCents(s);
+    total += revenue;
+    map.set(key, row);
+  }
+  return [...map.values()]
+    .map(r => ({ ...r, profit: r.revenue - r.cost, share: total ? (r.revenue / total) * 100 : 0 }))
+    .sort((a, b) => b.revenue - a.revenue);
+}
+
 /* ---------- Série mensal (faturamento x lucro líquido) ---------- */
 
 export interface MonthlyPoint { label: string; ym: string; gross: number; net: number }
@@ -370,6 +431,7 @@ export function monthlySeries(
   services: Service[],
   nMonths = 12,
   today: Date = new Date(),
+  productSales: ProductSale[] = [],
 ): MonthlyPoint[] {
   const byId = indexServices(services);
   const out: MonthlyPoint[] = [];
@@ -379,8 +441,8 @@ export function monthlySeries(
     const range = monthRange(y, m);
     // contas fixas só contam a partir do mês de criação
     const activeFixed = fixed.filter(f => f.active && new Date(f.created_at) <= new Date(y, m + 1, 0));
-    const mt = metricsForRange(appointments, transactions, activeFixed, byId, range, { monthsInRange: 1 });
-    out.push({ label: `${MONTHS_ABBR[m]}/${String(y).slice(2)}`, ym: `${y}-${pad(m + 1)}`, gross: mt.grossRevenue + mt.manualIncome, net: mt.netProfit });
+    const mt = metricsForRange(appointments, transactions, activeFixed, byId, range, { monthsInRange: 1, productSales });
+    out.push({ label: `${MONTHS_ABBR[m]}/${String(y).slice(2)}`, ym: `${y}-${pad(m + 1)}`, gross: mt.grossRevenue + mt.productRevenue + mt.manualIncome, net: mt.netProfit });
   }
   return out;
 }
@@ -424,6 +486,7 @@ export function seriesForRange(
   transactions: Transaction[],
   byId: ServicesById,
   range: DateRange,
+  productSales: ProductSale[] = [],
 ): { granularity: SeriesGranularity; points: RangePoint[] } {
   const startD = new Date(`${range.start}T00:00:00`);
   const endD = new Date(`${range.end}T00:00:00`);
@@ -465,6 +528,11 @@ export function seriesForRange(
     if (t.type !== 'income' || !inRange(t.date, range.start, range.end)) continue;
     const i = index.get(keyOf(t.date));
     if (i !== undefined) points[i].gross += t.amount_cents;
+  }
+  for (const s of productSales) {
+    if (!inRange(s.date, range.start, range.end)) continue;
+    const i = index.get(keyOf(s.date));
+    if (i !== undefined) points[i].gross += productSaleRevenueCents(s);
   }
   return { granularity, points };
 }

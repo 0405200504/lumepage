@@ -11,6 +11,9 @@ import { updateAvailabilityAction } from '@/app/actions/professional';
 interface AvailabilityEditorProps {
   initialRules: AvailabilityRule[];
   professionalId: string;
+  /** Entra entre o cabeçalho e a semana, FORA do formulário (o cartão do dia
+   *  extra tem formulário próprio, e formulário dentro de formulário não existe). */
+  children?: React.ReactNode;
 }
 
 const WEEKDAYS = [
@@ -25,7 +28,8 @@ const WEEKDAYS = [
 
 export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
   initialRules,
-  professionalId
+  professionalId,
+  children
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -114,12 +118,24 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
   };
 
   return (
-    <form onSubmit={handleSave} className="space-y-6 select-none max-w-4xl">
+    <div className="space-y-6 select-none max-w-4xl">
       <PageHeader
         trail={['Expediente', `${Object.values(rulesState).filter(r => r.is_active).length} dia(s) ativo(s)`]}
         title="Horários de expediente"
         description="Em quais dias você atende e em que faixas. O intervalo de almoço é bloqueado automaticamente na página pública."
       />
+
+      {children}
+
+      <form onSubmit={handleSave} className="space-y-6">
+      {/* Com o dia extra logo acima, a semana ganha nome: uma vale para todas
+          as semanas, o outro só para a data escolhida. */}
+      {children && (
+        <div className="mb-3">
+          <h2 className="text-h3 text-heading">Horário da semana</h2>
+          <p className="text-body-sm text-n-600 mt-0.5">Vale para todas as semanas.</p>
+        </div>
+      )}
 
       {/* Lista de Dias */}
       <div className="card overflow-hidden divide-y divide-line">
@@ -248,7 +264,8 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
           <span>{isSubmitting ? 'Salvando...' : 'Salvar Expediente'}</span>
         </button>
       </div>
-    </form>
+      </form>
+    </div>
   );
 };
 export default AvailabilityEditor;

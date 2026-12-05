@@ -16,14 +16,15 @@ export default async function SalesPage() {
 
   if (!(await professionalCan(professionalId, 'sales'))) return <UpgradeRequired capability="sales" professionalId={professionalId} />;
 
-  const [appointments, services] = await Promise.all([
+  const [appointments, services, productSales] = await Promise.all([
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getServicesByProfessional(professionalId),
+    dbService.getProductSalesByProfessional(professionalId).catch(() => []),
   ]);
 
   return (
     <div className="space-y-6">
-      <SalesPanel appointments={appointments} services={services} />
+      <SalesPanel appointments={appointments} services={services} productSales={productSales} />
     </div>
   );
 }

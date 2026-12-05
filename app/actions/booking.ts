@@ -3,6 +3,7 @@
 import { headers } from 'next/headers';
 import { dbService, SlotTakenError } from '@/lib/supabase/db';
 import { getAvailableSlots, getDaysAvailability, timeToMinutes } from '@/lib/appointments/slots';
+import { ruleForDate } from '@/lib/appointments/day-rule';
 import { rateLimit, ipFromHeaders } from '@/lib/rate-limit';
 import { verifyTurnstile } from '@/lib/turnstile';
 import { safeEqual } from '@/lib/auth/safe-equal';
@@ -209,9 +210,11 @@ export async function createManualAppointmentAction(input: {
     if (!input.allowOverlap) {
       const settings = await dbService.getSettingsByProfessional(professionalId);
       // Buffer por dia (aba Disponibilidade) tem prioridade sobre o default global.
-      const weekday = new Date(`${date}T12:00:00`).getDay();
-      const rules = await dbService.getAvailabilityRulesByProfessional(professionalId);
-      const dayRule = rules.find(r => r.weekday === weekday && r.is_active);
+      const [rules, extraDays] = await Promise.all([
+        dbService.getAvailabilityRulesByProfessional(professionalId),
+        dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+      ]);
+      const dayRule = ruleForDate(date, rules, extraDays);
       const buffer = dayRule?.buffer_minutes ?? settings?.default_buffer_minutes ?? 0;
       const dayAppts = (await dbService.getAppointmentsByProfessional(professionalId))
         .filter(a => a.date === date && a.status !== 'cancelled');
@@ -384,12 +387,12 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
     //
     // O buffer efetivo segue a MESMA precedência do motor de horários: regra do
     // dia (aba Disponibilidade) → default global → 15 min.
-    const weekdayOfDate = new Date(`${date}T12:00:00`).getDay();
-    const [dayRules, agendaSettings] = await Promise.all([
+    const [dayRules, agendaSettings, extraDays] = await Promise.all([
       dbService.getAvailabilityRulesByProfessional(professionalId).catch(() => []),
       dbService.getSettingsByProfessional(professionalId).catch(() => null),
+      dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
     ]);
-    const dayRule = dayRules.find(r => r.weekday === weekdayOfDate && r.is_active);
+    const dayRule = ruleForDate(date, dayRules, extraDays);
     const bufferMinutes = dayRule?.buffer_minutes ?? agendaSettings?.default_buffer_minutes ?? 15;
 
     let appointment;

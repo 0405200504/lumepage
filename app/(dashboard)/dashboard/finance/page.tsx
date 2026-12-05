@@ -12,11 +12,12 @@ export default async function FinancePage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [transactions, appointments, fixedExpenses, services] = await Promise.all([
+  const [transactions, appointments, fixedExpenses, services, productSales] = await Promise.all([
     dbService.getTransactionsByProfessional(professionalId),
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getFixedExpensesByProfessional(professionalId),
     dbService.getServicesByProfessional(professionalId),
+    dbService.getProductSalesByProfessional(professionalId).catch(() => []),
   ]);
 
   return (
@@ -27,6 +28,7 @@ export default async function FinancePage() {
         appointments={appointments}
         fixedExpenses={fixedExpenses}
         services={services}
+        productSales={productSales}
       />
     </div>
   );
