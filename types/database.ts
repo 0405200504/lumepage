@@ -197,6 +197,8 @@ export interface Setting {
   booking_theme?: string | null; // tema decorativo do popup (sparkles/stars/flowers/hearts/none)
   booking_font?: string | null; // dupla de letras da tela de agendamento (lib/booking/fonts.ts) — requer migração v50
   public_slots_limit?: number; // 0/undefined = mostrar todos; N = mostrar até N horários por dia na página pública (requer migração v7)
+  /** Taxas da maquininha em %, por forma de pagamento (lib/payment.ts) — requer migração v54. */
+  payment_fees?: { pix?: number; debito?: number; credito?: number; parcelado?: number } | null;
   created_at: string;
   updated_at: string;
 }
@@ -211,6 +213,8 @@ export interface Client {
   notes?: string | null; // ficha técnica / observações gerais da cliente (requer migração v7)
   total_appointments: number;
   last_appointment_at: string | null;
+  /** Última visita informada à mão, "YYYY-MM-DD" (migração v54). Vale a mais recente entre ela e a da agenda. */
+  manual_last_visit?: string | null;
   followup_sent_at?: string | null; // último follow-up de "cliente sem retorno" enviado (requer migração v16)
   deleted_at?: string | null; // lixeira (soft-delete)
   created_at: string;

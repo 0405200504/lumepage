@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState, useRef, useEffect } from 'react';
+import { PAYMENT_METHODS as PAYMENT_OPTIONS, PAYMENT_UNDECIDED } from '@/lib/payment';
 import { Service, Client } from '@/types/database';
 import { X, Save, CalendarPlus, Clock, Layers, UserCheck } from 'lucide-react';
 import { Portal } from '../ui/Portal';
@@ -9,7 +10,7 @@ import { createManualAppointmentAction } from '@/app/actions/booking';
 import { sumDurationMinutes } from '@/lib/appointments/services';
 import { normalizeWhatsapp } from '@/lib/whatsapp';
 
-const PAYMENT_METHODS = ['PIX', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Não sei ainda'];
+const PAYMENT_METHODS: string[] = [...PAYMENT_OPTIONS, PAYMENT_UNDECIDED];
 
 interface QuickAppointmentModalProps {
   professionalId: string;

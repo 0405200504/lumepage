@@ -3,6 +3,7 @@ import {
   appointmentRevenueCents, appointmentCostCents, indexServices, ServicesById,
   productSaleRevenueCents, productSaleCostCents,
 } from '@/lib/finance';
+import { paymentKey, paymentKeyLabel, type PaymentKey } from '@/lib/payment';
 
 /* =========================================================================
    Camada de agregação — funções PURAS reutilizadas por Financeiro e Vendas.
@@ -202,16 +203,17 @@ export function receivablesAging(
 export interface PaymentRates { [method: string]: number } // taxa em % (ex.: { credito: 4 })
 export interface PaymentBreakdownRow { method: string; label: string; gross: number; fee: number; net: number; count: number }
 
-const PAYMENT_LABELS: Record<string, string> = {
-  pix: 'Pix', dinheiro: 'Dinheiro', debito: 'Cartão de débito',
-  credito: 'Cartão de crédito', cartao: 'Cartão', outro: 'Outro', '': 'Não informado',
-};
-export const DEFAULT_PAYMENT_RATES: PaymentRates = { pix: 0, dinheiro: 0, debito: 2, credito: 4, cartao: 3, outro: 0 };
+export const DEFAULT_PAYMENT_RATES: PaymentRates = {};
 
 export function paymentLabel(method: string): string {
-  return PAYMENT_LABELS[method] ?? (method ? method : 'Não informado');
+  return paymentKeyLabel(paymentKey(method));
 }
 
+/**
+ * Soma por forma de pagamento. O texto gravado ("PIX", "Cartão de crédito"…)
+ * vira a chave estável de lib/payment.ts (`pix`, `credito`…), e é por ela que
+ * a taxa é procurada em `rates`.
+ */
 export function byPaymentMethod(
   appointments: Appointment[],
   byId: ServicesById,
@@ -222,7 +224,7 @@ export function byPaymentMethod(
   const map: Record<string, { gross: number; count: number }> = {};
   for (const s of productSales) {
     if (range && !inRange(s.date, range.start, range.end)) continue;
-    const key = (s.payment_method || '').toLowerCase();
+    const key = paymentKey(s.payment_method);
     if (!map[key]) map[key] = { gross: 0, count: 0 };
     map[key].gross += productSaleRevenueCents(s);
     map[key].count++;
@@ -230,7 +232,7 @@ export function byPaymentMethod(
   for (const a of appointments) {
     if (a.status !== 'completed' && a.status !== 'confirmed') continue;
     if (range && !inRange(a.date, range.start, range.end)) continue;
-    const key = (a.payment_method || '').toLowerCase();
+    const key = paymentKey(a.payment_method);
     if (!map[key]) map[key] = { gross: 0, count: 0 };
     map[key].gross += appointmentRevenueCents(a, byId);
     map[key].count++;
@@ -239,7 +241,7 @@ export function byPaymentMethod(
     .map(([method, v]) => {
       const rate = rates[method] ?? 0;
       const fee = Math.round(v.gross * (rate / 100));
-      return { method, label: paymentLabel(method), gross: v.gross, fee, net: v.gross - fee, count: v.count };
+      return { method, label: paymentKeyLabel(method as PaymentKey), gross: v.gross, fee, net: v.gross - fee, count: v.count };
     })
     .sort((a, b) => b.gross - a.gross);
 }

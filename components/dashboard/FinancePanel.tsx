@@ -11,14 +11,18 @@ import {
 import { useToast } from '../ui/Toast';
 import {
   createTransactionAction, deleteTransactionAction,
-  createFixedExpenseAction, deleteFixedExpenseAction,
+  createFixedExpenseAction, deleteFixedExpenseAction, updatePaymentFeesAction,
 } from '@/app/actions/crm';
+import {
+  paidItems, paymentSummary, paymentKeyLabel, sanitizeFees, hasAnyFee, formatPercent, feeRate,
+  FEE_FIELDS, MAX_FEE_PERCENT, type PaymentFees,
+} from '@/lib/payment';
 import { formatDateBR } from '@/lib/whatsapp';
 import { brl } from '@/lib/format';
 import { indexServices, appointmentRevenueCents, productSaleRevenueCents, productSaleCostCents } from '@/lib/finance';
 import {
   metricsForRange, compare, projectionForMonth, receivablesAging, inRange,
-  byPaymentMethod, fixedChargesInRange, seriesForRange, DEFAULT_PAYMENT_RATES, PaymentRates, paymentLabel,
+  fixedChargesInRange, seriesForRange,
   type DateRange,
 } from '@/lib/analytics';
 import {
@@ -44,13 +48,14 @@ interface FinancePanelProps {
   services: Service[];
   /** Produtos vendidos: entram como entrada no dia da venda (e o custo, como saída). */
   productSales?: ProductSale[];
+  /** Taxas da maquininha salvas na conta (settings.payment_fees). */
+  paymentFees?: Partial<PaymentFees> | null;
 }
 
 const EXPENSE_CATS = ['Produtos e materiais', 'Aluguel', 'Energia/Água/Internet', 'Marketing', 'Salários/Comissões', 'Impostos', 'Equipamentos', 'Outros'];
 const INCOME_CATS = ['Serviço avulso', 'Venda de produto', 'Pacote/Plano', 'Outros'];
 const NO_SALES: ProductSale[] = [];
 const DONUT_COLORS = ['#6B1525', '#8C2438', '#A94257', '#C66E84', '#DEA0B0', '#F0CBD5', '#CFCBCC', '#E3E0E1'];
-const RATES_KEY = 'lume-payment-rates';
 
 const pad = (n: number) => n.toString().padStart(2, '0');
 const idxOf = (y: number, m: number) => y * 12 + m;
@@ -64,11 +69,11 @@ interface LedgerItem {
   category: string; description: string | null; date: string; auto?: boolean;
 }
 
-type TabType = 'overview' | 'ledger' | 'receivables' | 'categories' | 'fixed';
+type TabType = 'overview' | 'ledger' | 'payments' | 'receivables' | 'categories' | 'fixed';
 type DrillType = null | 'income' | 'expense' | 'profit' | 'receivable';
 
 export const FinancePanel: React.FC<FinancePanelProps> = ({
-  professionalId, transactions, appointments, fixedExpenses, services, productSales = NO_SALES
+  professionalId, transactions, appointments, fixedExpenses, services, productSales = NO_SALES, paymentFees = null
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -85,19 +90,26 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
   const [drill, setDrill] = useState<DrillType>(null);
   const [searchLedger, setSearchLedger] = useState('');
 
-  // Taxas
-  const [rates, setRates] = useState<PaymentRates>(() => {
-    if (typeof window === 'undefined') return DEFAULT_PAYMENT_RATES;
-    try { const s = localStorage.getItem(RATES_KEY); if (s) return { ...DEFAULT_PAYMENT_RATES, ...JSON.parse(s) }; } catch { /* */ }
-    return DEFAULT_PAYMENT_RATES;
+  // Taxas da maquininha: valem para a conta toda e ficam salvas no servidor.
+  const [fees, setFees] = useState<PaymentFees>(() => sanitizeFees(paymentFees));
+  const [feeDraft, setFeeDraft] = useState<Record<string, string>>(() => {
+    const f = sanitizeFees(paymentFees);
+    return Object.fromEntries(FEE_FIELDS.map(({ key }) => [key, f[key] > 0 ? formatPercent(f[key]) : '']));
   });
-  const [showRates, setShowRates] = useState(false);
-  const updateRate = (method: string, value: number) => {
-    setRates(prev => {
-      const next = { ...prev, [method]: value };
-      try { localStorage.setItem(RATES_KEY, JSON.stringify(next)); } catch { /* */ }
-      return next;
-    });
+  const [savingFees, setSavingFees] = useState(false);
+  const draftFees = useMemo(() => sanitizeFees(feeDraft), [feeDraft]);
+  const feesDirty = JSON.stringify(draftFees) !== JSON.stringify(fees);
+  const saveFees = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingFees(true);
+    try {
+      const res = await updatePaymentFeesAction(professionalId, draftFees);
+      if (res.success && res.fees) {
+        setFees(res.fees);
+        success('Taxas salvas', 'O financeiro já desconta a taxa de cada pagamento.');
+        router.refresh();
+      } else error('Não deu para salvar', res.error || 'Tente de novo.');
+    } finally { setSavingFees(false); }
   };
 
   // Formulário lançamento
@@ -161,9 +173,22 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     })),
   [fixedExpenses, range]);
 
+  // Taxa da maquininha: cada entrada paga no cartão (ou PIX com taxa) gera uma
+  // saída automática, para o lucro mostrar o que de fato sobra.
+  const periodPaid = useMemo(() => paidItems(appointments, byId, productSales, fees, range), [appointments, byId, productSales, fees, range]);
+  const paySummary = useMemo(() => paymentSummary(periodPaid, fees), [periodPaid, fees]);
+  const periodFees: LedgerItem[] = useMemo(() =>
+    periodPaid.filter(p => p.feeCents > 0).map(p => ({
+      id: `fee-${p.id}`, kind: 'expense' as TransactionType, amount_cents: p.feeCents,
+      category: 'Taxa da maquininha',
+      description: `${paymentKeyLabel(p.key)} ${formatPercent(feeRate(p.key, fees))}% · ${p.description}`,
+      date: p.date, auto: true,
+    })),
+  [periodPaid, fees]);
+
   const periodItems = useMemo(
-    () => [...periodAuto, ...periodProducts, ...periodManual, ...periodFixed].sort((a, b) => b.date.localeCompare(a.date)),
-    [periodAuto, periodProducts, periodManual, periodFixed]
+    () => [...periodAuto, ...periodProducts, ...periodManual, ...periodFixed, ...periodFees].sort((a, b) => b.date.localeCompare(a.date)),
+    [periodAuto, periodProducts, periodManual, periodFixed, periodFees]
   );
 
   // Métricas — as contas fixas entram pela mesma regra do extrato acima.
@@ -171,10 +196,11 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     const m = metricsForRange(appointments, transactions, [], byId, r, { productSales });
     const fixedTotal = fixedChargesInRange(fixedExpenses, r).reduce((sum, c) => sum + c.fixed.amount_cents, 0);
     const income = m.grossRevenue + m.productRevenue + m.manualIncome;
-    const expense = m.variableCosts + m.productCosts + m.fixedCosts + fixedTotal;
+    const cardFees = paidItems(appointments, byId, productSales, fees, r).reduce((sum, p) => sum + p.feeCents, 0);
+    const expense = m.variableCosts + m.productCosts + m.fixedCosts + fixedTotal + cardFees;
     const profit = income - expense;
     return { income, expense, profit, margin: income > 0 ? (profit / income) * 100 : 0 };
-  }, [appointments, transactions, fixedExpenses, byId, productSales]);
+  }, [appointments, transactions, fixedExpenses, byId, productSales, fees]);
 
   const current = useMemo(() => resultFor(range), [resultFor, range]);
   const previous = useMemo(() => resultFor(prevRange), [resultFor, prevRange]);
@@ -207,14 +233,15 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
       if (startIdx > realIdx) return s;
       return s + f.amount_cents * (realIdx - startIdx + 1);
     }, 0);
-    return incomeAll - manualExpenseAll - fixedAll;
-  }, [appointments, transactions, fixedExpenses, byId, productSales]);
+    const feesAll = paidItems(appointments, byId, productSales, fees)
+      .filter(p => { const [y, m] = p.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; })
+      .reduce((s, p) => s + p.feeCents, 0);
+    return incomeAll - manualExpenseAll - fixedAll - feesAll;
+  }, [appointments, transactions, fixedExpenses, byId, productSales, fees]);
 
   // Projeção & Pagamentos
   const projection = useMemo(() => projectionForMonth(appointments, byId), [appointments, byId]);
   const receivables = useMemo(() => receivablesAging(appointments, byId), [appointments, byId]);
-  const payments = useMemo(() => byPaymentMethod(appointments, byId, rates, range, productSales), [appointments, byId, rates, range, productSales]);
-  const totalPaymentGross = useMemo(() => payments.reduce((acc, p) => acc + p.gross, 0), [payments]);
 
   // Gráfico: o próprio período, dia a dia (ou semana/mês, se for longo). Um
   // dia sozinho não forma linha, então o dia mostra os 7 dias até ele.
@@ -331,6 +358,7 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
   const tabs = [
     { key: 'overview' as const, label: 'Visão geral' },
     { key: 'ledger' as const, label: 'Extrato' },
+    { key: 'payments' as const, label: 'Pagamentos' },
     { key: 'receivables' as const, label: 'A receber' },
     { key: 'categories' as const, label: 'Categorias' },
     { key: 'fixed' as const, label: 'Contas fixas' },
@@ -505,6 +533,112 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
             </div>
           </div>
 
+        </div>
+      )}
+
+      {/* ===================== TAB: FORMAS DE PAGAMENTO E TAXAS ===================== */}
+      {activeTab === 'payments' && (
+        <div className="space-y-4 animate-fade-up">
+          <div className="bg-surface rounded-2xl border border-line shadow-xs overflow-hidden">
+            <div className="p-5 sm:p-6 border-b border-line">
+              <h3 className="text-body font-bold text-heading">Como você recebeu {phrase}</h3>
+              <p className="text-caption text-n-500 mt-0.5">
+                Atendimentos concluídos ou confirmados e produtos vendidos, pela forma de pagamento registrada.
+              </p>
+            </div>
+
+            {paySummary.rows.length === 0 ? (
+              <p className="text-caption text-n-500 py-10 text-center">Nenhum recebimento no período.</p>
+            ) : (
+              <>
+                <div className="divide-y divide-line">
+                  {paySummary.rows.map((r) => (
+                    <div key={r.key || 'none'} className="px-5 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-body-sm font-bold text-heading">{r.label}</p>
+                        <p className="text-caption text-n-500">
+                          {r.count} {r.count === 1 ? 'recebimento' : 'recebimentos'}
+                          {paySummary.gross > 0 && <> · {Math.round((r.grossCents / paySummary.gross) * 100)}% do total</>}
+                        </p>
+                        {r.feeCents > 0 && (
+                          <p className="text-caption text-n-500 num">
+                            Taxa de {formatPercent(r.ratePercent)}%: − {brl(r.feeCents)}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-body-sm font-bold text-heading num">{brl(r.grossCents)}</p>
+                        {r.feeCents > 0 && (
+                          <p className="text-caption text-n-500 num whitespace-nowrap">sobra {brl(r.netCents)}</p>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 border-t border-line bg-surface-2">
+                  {([['Recebido', paySummary.gross, 'text-heading'], ['Taxas', paySummary.fee, paySummary.fee > 0 ? 'text-danger' : 'text-heading'], ['Sobra', paySummary.net, 'text-success']] as const).map(([k, v, tone], i) => (
+                    <div key={k} className={`px-4 sm:px-6 py-3.5 ${i > 0 ? 'border-l border-line' : ''}`}>
+                      <p className="text-caption font-semibold text-n-500">{k}</p>
+                      <p className={`text-body font-bold num mt-0.5 ${tone}`}>{k === 'Taxas' && v > 0 ? '− ' : ''}{brl(v)}</p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {paySummary.rows.some(r => r.key === '') && (
+              <p className="px-5 sm:px-6 py-3 border-t border-line text-caption text-n-500">
+                “Não informado” são recebimentos sem forma de pagamento. Abra o agendamento ou a venda e escolha como foi pago para a taxa entrar na conta.
+              </p>
+            )}
+          </div>
+
+          <form onSubmit={saveFees} className="bg-surface rounded-2xl p-5 sm:p-6 border border-line shadow-xs space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-n-100 text-wine-700 flex items-center justify-center shrink-0">
+                <CreditCard className="h-4 w-4" aria-hidden />
+              </div>
+              <div>
+                <h3 className="text-body font-bold text-heading">Taxas da maquininha</h3>
+                <p className="text-caption text-n-500 mt-0.5">
+                  Informe quanto a sua maquininha cobra em cada forma de pagamento. O Lume desconta a taxa de cada recebimento e lança como saída no extrato.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {FEE_FIELDS.map(({ key, label: fieldLabel, hint }) => (
+                <label key={key} className="block">
+                  <span className="text-caption font-bold text-heading">{fieldLabel}</span>
+                  <span className="relative block mt-1">
+                    <input
+                      inputMode="decimal"
+                      placeholder="0"
+                      value={feeDraft[key] ?? ''}
+                      onChange={(e) => setFeeDraft(prev => ({ ...prev, [key]: e.target.value.replace(/[^\d.,]/g, '').slice(0, 5) }))}
+                      aria-label={`Taxa de ${fieldLabel}, em porcentagem`}
+                      className="w-full pl-3 pr-9 py-2.5 bg-surface-2 border border-line rounded-xl text-base sm:text-body-sm font-bold text-heading num focus-visible:outline-2 focus-visible:outline-wine-700"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-body-sm font-bold text-n-500" aria-hidden>%</span>
+                  </span>
+                  <span className="text-caption text-n-500 block mt-1">{hint}</span>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-caption text-n-500">
+                Dinheiro não tem taxa. O máximo aceito é {MAX_FEE_PERCENT}%. Mudar a taxa refaz a conta dos períodos anteriores também.
+              </p>
+              <Button type="submit" loading={savingFees} disabled={!feesDirty} className="rounded-xl bg-wine-700 text-white">
+                Salvar taxas
+              </Button>
+            </div>
+            {!hasAnyFee(fees) && (
+              <p className="text-caption text-n-600 bg-n-50 border border-line rounded-xl px-3 py-2">
+                Nenhuma taxa informada ainda: o lucro está sendo calculado sem desconto de maquininha.
+              </p>
+            )}
+          </form>
         </div>
       )}
 

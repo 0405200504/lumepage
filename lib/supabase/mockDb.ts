@@ -556,6 +556,13 @@ export const mockDb = {
     mockData.clients.push(newClient);
     return newClient;
   },
+  relinkClientAppointments: (profId: string, change: { oldWhatsapp: string; newWhatsapp: string; oldName: string; newName: string }) => {
+    for (const a of mockData.appointments) {
+      if (a.professional_id !== profId || a.client_whatsapp !== change.oldWhatsapp) continue;
+      a.client_whatsapp = change.newWhatsapp;
+      if (a.client_name === change.oldName) a.client_name = change.newName;
+    }
+  },
   updateClient: (id: string, data: Partial<Client>) => {
     const idx = mockData.clients.findIndex(c => c.id === id);
     if (idx >= 0) {

@@ -1,13 +1,14 @@
 import { tool } from 'ai';
 import { isMultiPlace, publicPlaces, resolveLocation } from '@/lib/locations/places';
 import { z } from 'zod';
+import { paidItems, paymentSummary, sanitizeFees } from '@/lib/payment';
 import { dbService } from '@/lib/supabase/db';
 import {
   appointmentRevenueCents, indexServices, productRevenueCents, productSaleCostCents, productSaleRevenueCents,
   type ServicesById,
 } from '@/lib/finance';
 import {
-  byPaymentMethod, clientRecurrence, compare, DEFAULT_PAYMENT_RATES, funnel, metricsForRange, monthRange,
+  clientRecurrence, compare, funnel, metricsForRange, monthRange,
   productStats, projectionForMonth, receivablesAging, serviceStats, topClientsBySpend, type DateRange,
 } from '@/lib/analytics';
 import { formatServiceNames, resolveAppointmentServices } from '@/lib/appointments/services';
@@ -261,14 +262,17 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           .describe('true só se ela perguntar de saldo, contas a receber/vencidos ou projeção do mês'),
       }),
       execute: async ({ month, from, to, include_current_status }) => {
-        const [appointments, services, transactions, fixed, productSales] = await Promise.all([
+        const [appointments, services, transactions, fixed, productSales, finSettings] = await Promise.all([
           dbService.getAppointmentsByProfessional(professionalId),
           dbService.getServicesByProfessional(professionalId),
           dbService.getTransactionsByProfessional(professionalId),
           dbService.getFixedExpensesByProfessional(professionalId),
           loadProductSales(professionalId),
+          dbService.getSettingsByProfessional(professionalId).catch(() => null),
         ]);
         const byId = indexServices(services);
+        // Taxas da maquininha da conta: saem de cada recebimento, como na tela de Contas.
+        const fees = sanitizeFees(finSettings?.payment_fees);
 
         let range: DateRange;
         let prevRange: DateRange | null = null;
@@ -286,8 +290,10 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           const mt = metricsForRange(appointments, transactions, [], byId, r, { productSales });
           const fixas = fixedTotalCents(fixed, r);
           const entradas = mt.grossRevenue + mt.productRevenue + mt.manualIncome;
-          const saidas = mt.variableCosts + mt.productCosts + mt.fixedCosts + fixas;
-          return { mt, fixas, entradas, saidas, lucro: entradas - saidas };
+          const pagos = paidItems(appointments, byId, productSales, fees, r);
+          const taxas = pagos.reduce((sum, p) => sum + p.feeCents, 0);
+          const saidas = mt.variableCosts + mt.productCosts + mt.fixedCosts + fixas + taxas;
+          return { mt, fixas, taxas, pagos, entradas, saidas, lucro: entradas - saidas };
         };
         const cur = numbers(range);
 
@@ -297,6 +303,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           despesas.set(tx.category || 'Sem categoria', (despesas.get(tx.category || 'Sem categoria') ?? 0) + tx.amount_cents);
         }
         if (cur.fixas) despesas.set('Contas fixas', (despesas.get('Contas fixas') ?? 0) + cur.fixas);
+        if (cur.taxas) despesas.set('Taxa da maquininha', (despesas.get('Taxa da maquininha') ?? 0) + cur.taxas);
 
         // Situação de agora (independe do período pedido) — só se ela perguntou.
         const situacao = () => {
@@ -311,7 +318,8 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
             - fixed.filter(f => f.active).reduce((s, f) => {
               const start = monthIdx(spDate(f.created_at));
               return start > nowIdx ? s : s + f.amount_cents * (nowIdx - start + 1);
-            }, 0);
+            }, 0)
+            - paidItems(appointments, byId, productSales, fees).filter(p => upToNow(p.date)).reduce((s, p) => s + p.feeCents, 0);
           const aging = receivablesAging(appointments, byId, today);
           const proj = projectionForMonth(appointments, byId, today);
           return {
@@ -346,6 +354,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
             custo_dos_produtos_vendidos: reais(cur.mt.productCosts),
             contas_fixas: reais(cur.fixas),
             despesas_lancadas: reais(cur.mt.fixedCosts),
+            taxas_da_maquininha: reais(cur.taxas),
             total: reais(cur.saidas),
           },
           lucro_liquido: reais(cur.lucro),
@@ -358,8 +367,8 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
             aguardando_confirmacao: cur.mt.pending, cancelados: cur.mt.cancelled, faltas: cur.mt.noShow,
           },
           perdido_com_cancelamentos_e_faltas: reais(cur.mt.lostRevenue),
-          formas_de_pagamento: byPaymentMethod(appointments, byId, DEFAULT_PAYMENT_RATES, range, productSales)
-            .map(p => ({ forma: p.label, valor: reais(p.gross), quantidade: p.count })),
+          formas_de_pagamento: paymentSummary(cur.pagos, fees).rows
+            .map(p => ({ forma: p.label, valor: reais(p.grossCents), quantidade: p.count, taxa_pct: p.ratePercent, taxa: reais(p.feeCents), sobra: reais(p.netCents) })),
           despesas_por_categoria: [...despesas.entries()].sort((a, b) => b[1] - a[1])
             .map(([categoria, v]) => ({ categoria, valor: reais(v) })),
           ...(prevRange ? (() => {

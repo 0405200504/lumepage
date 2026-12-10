@@ -3,7 +3,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Client, Appointment } from '@/types/database';
-import { MessageCircle, History, X, Cake, UserPlus, Upload, FileSpreadsheet } from 'lucide-react';
+import { MessageCircle, History, X, Cake, UserPlus, Upload, FileSpreadsheet, Pencil } from 'lucide-react';
 import { statusMeta } from '@/lib/appointments/status';
 import { buildWhatsappLink, formatDateBR } from '@/lib/whatsapp';
 import { useToast } from '../ui/Toast';
@@ -20,7 +20,7 @@ import { StatusLabel } from '../ui/StatusDot';
 import { EmptyState } from '../ui/EmptyState';
 import { MonoLabel, MonoValue } from '../ui/Mono';
 import {
-  createClientAction, importClientsAction, deleteClientsAction, deleteAllClientsAction, updateClientNotesAction,
+  createClientAction, importClientsAction, deleteClientsAction, deleteAllClientsAction, updateClientNotesAction, updateClientAction,
   getTrashedClientsAction, restoreClientsAction, purgeClientsAction,
 } from '@/app/actions/crm';
 import { Trash2, RotateCcw } from 'lucide-react';
@@ -32,6 +32,13 @@ interface ClientsListProps {
 }
 
 const onlyDigits = (s: string) => (s || '').replace(/\D/g, '');
+/** Chave do telefone sem o 55 da frente: "15988…" e "5515988…" são o mesmo contato. */
+const phoneKey = (s: string) => {
+  const d = onlyDigits(s).replace(/^0+/, '');
+  return d.length >= 12 && d.startsWith('55') ? d.slice(2) : d;
+};
+const daysBetween = (fromISO: string, toISO: string) =>
+  Math.floor((Date.parse(toISO.slice(0, 10)) - Date.parse(fromISO.slice(0, 10))) / 86400000);
 const DAYS_AWAY = 45; // limiar de "cliente sumida"
 
 // Normaliza cabeçalho (sem acento, minúsculo)
@@ -88,6 +95,8 @@ interface ClientStats {
   noShows: number;
   cancelled: number;
   lastVisitISO: string | null;
+  /** Tem horário marcado de hoje em diante (não conta como "sem retorno"). */
+  upcoming?: boolean;
   daysSince: number | null;
   history: Appointment[];
 }
@@ -202,6 +211,43 @@ export const ClientsList: React.FC<ClientsListProps> = ({ professionalId, initia
   const [fNotes, setFNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Edição do contato
+  const [editing, setEditing] = useState<Client | null>(null);
+  const [eName, setEName] = useState('');
+  const [ePhone, setEPhone] = useState('');
+  const [eEmail, setEEmail] = useState('');
+  const [eBday, setEBday] = useState('');
+  const [eLast, setELast] = useState('');
+  const [eSaving, setESaving] = useState(false);
+
+  const openEdit = (c: Client) => {
+    setEditing(c);
+    setEName(c.name);
+    setEPhone(c.whatsapp);
+    setEEmail(c.email || '');
+    setEBday(c.birthday || '');
+    setELast(c.manual_last_visit || '');
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    setESaving(true);
+    try {
+      const res = await updateClientAction(professionalId, editing.id, {
+        name: eName, whatsapp: ePhone, email: eEmail, birthday: eBday, lastVisit: eLast,
+      });
+      if (res.success) {
+        if (res.warning) info('Contato atualizado', res.warning);
+        else success('Contato atualizado', `Os dados de ${eName.trim()} foram salvos.`);
+        // A ficha aberta mostra os dados novos na hora, sem esperar a lista recarregar.
+        if (res.client && detail?.id === editing.id) setDetail(res.client as Client);
+        setEditing(null);
+        router.refresh();
+      } else error('Não deu para salvar', res.error || 'Confira os dados e tente de novo.');
+    } finally { setESaving(false); }
+  };
+
   // Importação
   const [showImport, setShowImport] = useState(false);
   const [importPreview, setImportPreview] = useState<ParsedRow[]>([]);
@@ -251,16 +297,19 @@ export const ClientsList: React.FC<ClientsListProps> = ({ professionalId, initia
   const statsByPhone = useMemo(() => {
     const map: Record<string, ClientStats> = {};
     for (const a of appointments) {
-      const key = onlyDigits(a.client_whatsapp);
+      const key = phoneKey(a.client_whatsapp);
       const s = (map[key] ||= { total: 0, completed: 0, noShows: 0, cancelled: 0, lastVisitISO: null, daysSince: null, history: [] });
       s.history.push(a);
       if (a.status === 'cancelled') s.cancelled++;
       else s.total++;
       if (a.status === 'completed') s.completed++;
       if (a.status === 'no_show') s.noShows++;
-      if (['completed', 'confirmed'].includes(a.status)) {
+      // Visita é o que já aconteceu: horário de amanhã em diante é "próximo",
+      // não "última visita".
+      if (['completed', 'confirmed'].includes(a.status) && a.date <= todayISO) {
         if (!s.lastVisitISO || a.date > s.lastVisitISO) s.lastVisitISO = a.date;
       }
+      if (['pending', 'confirmed'].includes(a.status) && a.date >= todayISO) s.upcoming = true;
     }
     for (const k in map) {
       const s = map[k];
@@ -272,10 +321,26 @@ export const ClientsList: React.FC<ClientsListProps> = ({ professionalId, initia
     return map;
   }, [appointments, todayISO]);
 
-  const getStats = (c: Client): ClientStats =>
-    statsByPhone[onlyDigits(c.whatsapp)] || { total: c.total_appointments || 0, completed: 0, noShows: 0, cancelled: 0, lastVisitISO: c.last_appointment_at, daysSince: null, history: [] };
+  // Última visita = a mais recente entre a que a agenda registra e a que a
+  // profissional informou à mão (contato vindo de outro sistema, visita fora
+  // da agenda). Quem nunca passou pela agenda usa o que está no cadastro.
+  const getStats = (c: Client): ClientStats => {
+    const fromAgenda = statsByPhone[phoneKey(c.whatsapp)];
+    const manual = c.manual_last_visit || null;
+    if (!fromAgenda) {
+      const last = manual ?? (c.last_appointment_at ? c.last_appointment_at.slice(0, 10) : null);
+      return {
+        total: c.total_appointments || 0, completed: 0, noShows: 0, cancelled: 0,
+        lastVisitISO: last, daysSince: last ? daysBetween(last, todayISO) : null, history: [],
+      };
+    }
+    if (manual && (!fromAgenda.lastVisitISO || manual > fromAgenda.lastVisitISO)) {
+      return { ...fromAgenda, lastVisitISO: manual, daysSince: daysBetween(manual, todayISO) };
+    }
+    return fromAgenda;
+  };
 
-  const isAway = (s: ClientStats) => s.daysSince !== null && s.daysSince >= DAYS_AWAY;
+  const isAway = (s: ClientStats) => !s.upcoming && s.daysSince !== null && s.daysSince >= DAYS_AWAY;
   const birthdayMonth = (c: Client) => c.birthday ? parseInt(c.birthday.split('-')[1], 10) : null;
 
   const awayCount = initialClients.filter(c => isAway(getStats(c))).length;
@@ -550,6 +615,12 @@ export const ClientsList: React.FC<ClientsListProps> = ({ professionalId, initia
                   <History className="h-4 w-4" />
                 </Button>
                 <Button
+                  variant="ghost" size="sm" iconOnly aria-label={`Editar ${c.name}`}
+                  onClick={(e) => { e.stopPropagation(); openEdit(c); }}
+                >
+                  <Pencil className="h-4 w-4" />
+                </Button>
+                <Button
                   variant="ghost" size="sm" iconOnly aria-label={`Falar com ${c.name} no WhatsApp`}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -613,6 +684,13 @@ export const ClientsList: React.FC<ClientsListProps> = ({ professionalId, initia
                     {rel && <StatusLabel tone={rel.tone}>{rel.label}</StatusLabel>}
                   </div>
                 </div>
+                <Button
+                  variant="secondary" size="sm" className="shrink-0 ml-auto"
+                  onClick={() => openEdit(detail)}
+                  leadingIcon={<Pencil className="h-3.5 w-3.5" aria-hidden />}
+                >
+                  Editar
+                </Button>
                 <button
                   onClick={() => setDetail(null)}
                   aria-label="Fechar ficha"
@@ -726,6 +804,69 @@ export const ClientsList: React.FC<ClientsListProps> = ({ professionalId, initia
         </p>
         <p className="mono-micro text-danger mt-3">Esta ação não pode ser desfeita</p>
       </Modal>
+
+      {/* Editar contato. Vai num Portal porque pode abrir por cima da ficha,
+          que também é um Portal: fora dele o formulário ficava atrás dela. */}
+      <Portal>
+      <Modal
+        open={!!editing}
+        onClose={() => setEditing(null)}
+        busy={eSaving}
+        trail={['Contatos', 'Editar']}
+        title="Editar contato"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditing(null)} disabled={eSaving}>Cancelar</Button>
+            <Button type="submit" form="client-edit-form" loading={eSaving}>Salvar</Button>
+          </>
+        }
+      >
+        {editing && (() => {
+          const agendaLast = statsByPhone[phoneKey(editing.whatsapp)]?.lastVisitISO ?? null;
+          const phoneChanged = phoneKey(ePhone) !== phoneKey(editing.whatsapp);
+          return (
+            <form id="client-edit-form" onSubmit={saveEdit} className="space-y-4">
+              <Field
+                label="Nome"
+                required
+                inputProps={{ value: eName, onChange: (e) => setEName(e.target.value), placeholder: 'Ex.: Marina Alves' }}
+              />
+              <Field
+                label="WhatsApp"
+                required
+                hint={phoneChanged
+                  ? 'Os agendamentos deste contato passam para o número novo, e os próximos lembretes vão para ele.'
+                  : 'Com DDD. Ex.: 15 99999-9999.'}
+                inputProps={{ value: ePhone, onChange: (e) => setEPhone(e.target.value), inputMode: 'tel', placeholder: '15999999999' }}
+              />
+              <Field
+                label="E-mail"
+                hint="Opcional."
+                inputProps={{ type: 'email', value: eEmail, onChange: (e) => setEEmail(e.target.value), placeholder: 'cliente@email.com' }}
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field
+                  label="Aniversário"
+                  hint="Deixe em branco para tirar."
+                  inputProps={{ type: 'date', value: eBday, onChange: (e) => setEBday(e.target.value), max: todayISO }}
+                />
+                <Field
+                  label="Última visita"
+                  hint="Para visita fora da agenda ou de outro sistema."
+                  inputProps={{ type: 'date', value: eLast, onChange: (e) => setELast(e.target.value), max: todayISO }}
+                />
+              </div>
+              {agendaLast && (!eLast || agendaLast > eLast) && (
+                <p className="text-caption text-n-600 bg-n-50 border border-line rounded-control px-3 py-2">
+                  A agenda tem um atendimento mais recente, em {formatDateBR(agendaLast)}, e é essa data que aparece na lista.
+                  Se ela estiver errada, corrija o agendamento na Agenda.
+                </p>
+              )}
+            </form>
+          );
+        })()}
+      </Modal>
+      </Portal>
 
       {/* Adicionar contato */}
       <Modal

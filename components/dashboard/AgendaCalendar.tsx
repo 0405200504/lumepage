@@ -14,6 +14,7 @@ import { statusMeta } from '@/lib/appointments/status';
 import { buildReminderLink, formatPriceBRL } from '@/lib/whatsapp';
 import { createTaskAction, toggleTaskAction, deleteTaskAction, updateTaskAction } from '@/app/actions/crm';
 import { deleteAppointmentAction, updateAppointmentAction } from '@/app/actions/professional';
+import { PAYMENT_METHODS, PAYMENT_UNDECIDED } from '@/lib/payment';
 import { resolveAppointmentServices, formatServiceNames, serviceIdsOf, sumDurationMinutes, sumPriceCents } from '@/lib/appointments/services';
 import { AppointmentStatus } from '@/types/database';
 import { QuickAppointmentModal } from './QuickAppointmentModal';
@@ -256,7 +257,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
     else alert('Erro ao excluir agendamento.');
   };
 
-  const editAppt = async (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus }) => {
+  const editAppt = async (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => {
     const res = await updateAppointmentAction(apptId, professionalId, patch);
     if (res.success) {
       if (res.appointment) {
@@ -1549,7 +1550,7 @@ const DayDetail: React.FC<{
   dayPlace?: string | null; placeOfAppt?: (a: Appointment) => string | null; placeMsgOfAppt?: (a: Appointment) => string | undefined;
   onAddTask: (iso: string, content: string, time: string) => Promise<{ success: boolean; error?: string }>;
   onToggleTask: (t: Task) => void; onRemoveTask: (t: Task) => void; onRemoveAppt: (id: string) => void;
-  onEditAppt: (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus }) => Promise<boolean>;
+  onEditAppt: (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => Promise<boolean>;
   onQuickBook: (iso: string) => void;
 }> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onQuickBook }) => {
   const [y, mo, d] = iso.split('-').map(Number);
@@ -1763,7 +1764,7 @@ const EditApptForm: React.FC<{
   appt: Appointment;
   services: Service[];
   saving: boolean;
-  onSave: (patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus }) => void;
+  onSave: (patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => void;
   onCancel: () => void;
 }> = ({ appt, services, saving, onSave, onCancel }) => {
   const { error: toastError } = useToast();
@@ -1779,6 +1780,7 @@ const EditApptForm: React.FC<{
   const [serviceIds, setServiceIds] = useState<string[]>(initialServiceIds);
   const [status, setStatus] = useState<AppointmentStatus>(appt.status);
   const [notes, setNotes] = useState(appt.notes || '');
+  const [paymentMethod, setPaymentMethod] = useState(appt.payment_method || '');
 
   // Lista de serviços disponíveis (ativos + serviços já selecionados no agendamento mesmo se inativos)
   const availableServices = useMemo(() => {
@@ -1825,6 +1827,8 @@ const EditApptForm: React.FC<{
       serviceIds,
       notes,
       status,
+      // Só manda quando mudou: não reescreve o que a cliente escolheu ao marcar.
+      ...(paymentMethod !== (appt.payment_method || '') && { paymentMethod }),
     });
   };
 
@@ -1942,6 +1946,23 @@ const EditApptForm: React.FC<{
           {STATUS_OPTIONS.map(o => (
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="text-caption text-n-600 mb-1 block font-medium">Forma de pagamento</label>
+        <select
+          value={paymentMethod}
+          onChange={e => setPaymentMethod(e.target.value)}
+          className="w-full h-11 px-2.5 text-label text-ink border border-line rounded-control bg-surface transition-ui hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
+        >
+          <option value="">Não informado</option>
+          {/* Valor antigo ou escrito de outro jeito continua aparecendo. */}
+          {paymentMethod && ![...PAYMENT_METHODS, PAYMENT_UNDECIDED].includes(paymentMethod as never) && (
+            <option value={paymentMethod}>{paymentMethod}</option>
+          )}
+          {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+          <option value={PAYMENT_UNDECIDED}>{PAYMENT_UNDECIDED}</option>
         </select>
       </div>
 

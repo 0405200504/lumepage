@@ -5,8 +5,16 @@ import { authorizeProfessional } from '@/lib/auth/authorize-professional';
 import { TransactionType } from '@/types/database';
 import { revalidatePath } from 'next/cache';
 import { isDemo } from '@/lib/demo';
+import { normalizeWhatsapp } from '@/lib/whatsapp';
+import { sanitizeFees, type PaymentFees } from '@/lib/payment';
 
 const onlyDigits = (s: string) => (s || '').replace(/\D/g, '');
+/** Compara telefones ignorando o 55 da frente: "15988…" e "5515988…" são o mesmo contato. */
+const phoneKey = (s: string) => {
+  const d = onlyDigits(s).replace(/^0+/, '');
+  return d.length >= 12 && d.startsWith('55') ? d.slice(2) : d;
+};
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Autorização compartilhada (admin, a própria profissional ou gerente do salão dela). */
 const authorize = authorizeProfessional;
@@ -146,12 +154,14 @@ export async function createClientAction(professionalId: string, input: {
     if (isDemo(professionalId)) return { success: true };
     if (!await authorize(professionalId)) return { success: false, error: 'Não autorizado.' };
     const name = input.name.trim();
-    const whatsapp = onlyDigits(input.whatsapp);
     if (!name) return { success: false, error: 'Informe o nome da cliente.' };
-    if (whatsapp.length < 10) return { success: false, error: 'Informe um WhatsApp válido com DDD.' };
+    if (phoneKey(input.whatsapp).length < 10) return { success: false, error: 'Informe um WhatsApp válido com DDD.' };
+    // Mesmo formato que o agendamento grava (com 55), para o próximo horário
+    // marcado cair neste contato em vez de criar outro.
+    const whatsapp = normalizeWhatsapp(input.whatsapp);
 
     const existing = await dbService.getClientsByProfessional(professionalId);
-    if (existing.some(c => onlyDigits(c.whatsapp) === whatsapp)) {
+    if (existing.some(c => phoneKey(c.whatsapp) === phoneKey(whatsapp))) {
       return { success: false, error: 'Já existe uma cliente com esse WhatsApp.' };
     }
 
@@ -170,6 +180,80 @@ export async function createClientAction(professionalId: string, input: {
     return { success: true, client };
   } catch (e: unknown) {
     return { success: false, error: e instanceof Error ? e.message : 'Erro ao cadastrar cliente.' };
+  }
+}
+
+/**
+ * Edita um contato: nome, WhatsApp, e-mail, aniversário e última visita.
+ * Trocar o WhatsApp leva junto os agendamentos do contato, para a ficha não
+ * perder o histórico e os lembretes irem para o número novo.
+ */
+export async function updateClientAction(professionalId: string, clientId: string, input: {
+  name: string; whatsapp: string; email?: string; birthday?: string; lastVisit?: string;
+}) {
+  try {
+    if (isDemo(professionalId)) return { success: true };
+    if (!await authorize(professionalId)) return { success: false, error: 'Não autorizado.' };
+
+    const name = (input.name || '').trim();
+    if (!name) return { success: false, error: 'Informe o nome do contato.' };
+    if (phoneKey(input.whatsapp).length < 10) return { success: false, error: 'Informe um WhatsApp válido com DDD.' };
+    const whatsapp = normalizeWhatsapp(input.whatsapp);
+
+    const email = (input.email || '').trim() || null;
+    if (email && !/^\S+@\S+\.\S+$/.test(email)) return { success: false, error: 'Confira o e-mail.' };
+
+    const birthday = (input.birthday || '').trim() || null;
+    if (birthday && !ISO_DATE.test(birthday)) return { success: false, error: 'Confira a data de aniversário.' };
+
+    const lastVisit = (input.lastVisit || '').trim() || null;
+    if (lastVisit) {
+      if (!ISO_DATE.test(lastVisit)) return { success: false, error: 'Confira a data da última visita.' };
+      // "Hoje" no fuso de Brasília: a última visita não pode estar no futuro.
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+      if (lastVisit > today) return { success: false, error: 'A última visita não pode ser uma data futura.' };
+    }
+
+    const clients = await dbService.getClientsByProfessional(professionalId);
+    const current = clients.find(c => c.id === clientId);
+    if (!current) return { success: false, error: 'Contato não encontrado.' };
+
+    if (phoneKey(whatsapp) !== phoneKey(current.whatsapp)) {
+      const taken = clients.find(c => c.id !== clientId && phoneKey(c.whatsapp) === phoneKey(whatsapp));
+      if (taken) return { success: false, error: `Esse WhatsApp já é do contato ${taken.name}.` };
+      const trashed = await dbService.getTrashedClients(professionalId).catch(() => []);
+      const inTrash = trashed.find(c => phoneKey(c.whatsapp) === phoneKey(whatsapp));
+      if (inTrash) {
+        return { success: false, error: `Esse WhatsApp é de um contato que está na lixeira (${inTrash.name}). Restaure ou exclua de vez para usar o número.` };
+      }
+    }
+    // Mesmo número, só escrito de outro jeito: mantém como já está gravado,
+    // que é como os agendamentos antigos apontam para ele.
+    const finalWhatsapp = phoneKey(whatsapp) === phoneKey(current.whatsapp) ? current.whatsapp : whatsapp;
+
+    const res = await dbService.updateClient(professionalId, clientId, {
+      name, whatsapp: finalWhatsapp, email, birthday, manual_last_visit: lastVisit,
+    });
+    if (res.duplicate) return { success: false, error: 'Já existe um contato com esse WhatsApp.' };
+    if (!res.ok) return { success: false, error: 'Não foi possível salvar o contato.' };
+
+    if (finalWhatsapp !== current.whatsapp || name !== current.name) {
+      await dbService.relinkClientAppointments(professionalId, {
+        oldWhatsapp: current.whatsapp, newWhatsapp: finalWhatsapp, oldName: current.name, newName: name,
+      });
+    }
+
+    revalidatePath('/dashboard/clients');
+    revalidatePath('/dashboard/agenda');
+    revalidatePath('/dashboard/appointments');
+    const lastVisitNotSaved = !!lastVisit && (res.missing || []).includes('manual_last_visit');
+    return {
+      success: true,
+      client: { ...current, name, whatsapp: finalWhatsapp, email, birthday, manual_last_visit: lastVisitNotSaved ? current.manual_last_visit ?? null : lastVisit },
+      warning: lastVisitNotSaved ? 'Os dados foram salvos, menos a última visita, que ainda não está disponível nesta conta.' : undefined,
+    };
+  } catch (e: unknown) {
+    return { success: false, error: e instanceof Error ? e.message : 'Erro ao salvar o contato.' };
   }
 }
 
@@ -199,14 +283,15 @@ export async function importClientsAction(professionalId: string, rows: ImportRo
     if (!Array.isArray(rows) || rows.length === 0) return { success: false, error: 'Nenhuma linha válida encontrada no arquivo.' };
 
     const existing = await dbService.getClientsByProfessional(professionalId);
-    const seen = new Set(existing.map(c => onlyDigits(c.whatsapp)));
+    const seen = new Set(existing.map(c => phoneKey(c.whatsapp)));
 
     let imported = 0, skipped = 0;
     for (const r of rows) {
       const name = (r.name || '').trim();
-      const whatsapp = onlyDigits(r.whatsapp || '');
-      if (!name || whatsapp.length < 10 || seen.has(whatsapp)) { skipped++; continue; }
-      seen.add(whatsapp);
+      const key = phoneKey(r.whatsapp || '');
+      if (!name || key.length < 10 || seen.has(key)) { skipped++; continue; }
+      seen.add(key);
+      const whatsapp = normalizeWhatsapp(r.whatsapp);
       try {
         await dbService.createClient({
           professional_id: professionalId,
@@ -279,5 +364,25 @@ export async function purgeClientsAction(professionalId: string, ids: string[]) 
     return { success: true, count: ids.length };
   } catch (e: unknown) {
     return { success: false, error: e instanceof Error ? e.message : 'Erro ao excluir definitivamente.' };
+  }
+}
+
+// ===================== TAXAS DA MAQUININHA =====================
+/** Salva as taxas (%) por forma de pagamento. O financeiro desconta de cada entrada. */
+export async function updatePaymentFeesAction(professionalId: string, input: Partial<PaymentFees>) {
+  try {
+    const fees = sanitizeFees(input);
+    if (isDemo(professionalId)) return { success: true, fees };
+    if (!await authorize(professionalId)) return { success: false, error: 'Não autorizado.' };
+    const saved = await dbService.upsertSettings({ professional_id: professionalId, payment_fees: fees });
+    // Coluna opcional: se a migração v54 ainda não rodou, o salvamento não acusa erro — confere aqui.
+    if (JSON.stringify(sanitizeFees(saved.payment_fees)) !== JSON.stringify(fees)) {
+      return { success: false, error: 'Não foi possível salvar as taxas agora. Tente de novo em instantes.' };
+    }
+    revalidatePath('/dashboard/finance');
+    revalidatePath('/dashboard/sales');
+    return { success: true, fees };
+  } catch (e: unknown) {
+    return { success: false, error: e instanceof Error ? e.message : 'Erro ao salvar as taxas.' };
   }
 }

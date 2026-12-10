@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { PAYMENT_METHODS as PAYMENT_OPTIONS } from '@/lib/payment';
 import { useRouter } from 'next/navigation';
 import { Minus, Plus } from 'lucide-react';
 import type { Client, Product } from '@/types/database';
@@ -13,7 +14,7 @@ import { Field } from '../ui/Field';
 import { SearchField } from '../ui/SearchField';
 
 /** As mesmas formas do agendamento, para os relatórios somarem juntos. */
-const PAYMENT_METHODS = ['PIX', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito'];
+const PAYMENT_METHODS: string[] = [...PAYMENT_OPTIONS];
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayISO = () => {

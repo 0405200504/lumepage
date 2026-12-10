@@ -619,7 +619,7 @@ export const dbService = {
       // seu próprio comando best-effort. Assim, se UMA coluna não existir no banco (migração
       // pendente), ela apenas não persiste e avisa no log — sem derrubar o salvamento das
       // demais nem retornar erro para a profissional.
-      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, ...core } = data as Partial<Setting> & { professional_id: string };
+      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, ...core } = data as Partial<Setting> & { professional_id: string };
       const { data: result, error } = await getDb()
         .from('settings')
         .upsert(core, { onConflict: 'professional_id' })
@@ -634,6 +634,7 @@ export const dbService = {
         { key: 'booking_theme', value: booking_theme, migration: 'migration_v4.sql' },
         { key: 'booking_font', value: booking_font, migration: 'migration_v50_booking_font.sql' },
         { key: 'public_slots_limit', value: public_slots_limit, migration: 'migration_v7.sql' },
+        { key: 'payment_fees', value: payment_fees, migration: 'migration_v54_contatos_pagamento.sql' },
       ];
       for (const { key, value, migration } of optional) {
         if (value === undefined) continue;
@@ -736,6 +737,68 @@ export const dbService = {
         { onConflict: 'professional_id,whatsapp', ignoreDuplicates: true }
       );
     if (error) console.warn('[clients] upsertWhatsAppClient:', error.message);
+  },
+
+  /**
+   * Edita os dados do contato. Nome, WhatsApp e e-mail são obrigatórios de
+   * gravar; aniversário e última visita informada dependem de migração e vão
+   * cada um no seu comando — coluna faltando só não persiste aquele campo.
+   * `duplicate: true` = outro contato da mesma conta já usa esse WhatsApp.
+   */
+  updateClient: async (
+    professionalId: string,
+    id: string,
+    patch: { name: string; whatsapp: string; email: string | null; birthday?: string | null; manual_last_visit?: string | null },
+  ): Promise<{ ok: boolean; duplicate?: boolean; missing?: string[] }> => {
+    const { birthday, manual_last_visit, ...core } = patch;
+    if (!isSupabaseConfigured) {
+      const c = mockDb.updateClient(id, { ...core, ...(birthday !== undefined && { birthday }), ...(manual_last_visit !== undefined && { manual_last_visit }) });
+      return { ok: !!c };
+    }
+    const { error } = await getDb().from('clients').update(core).eq('id', id).eq('professional_id', professionalId);
+    if (error) {
+      if (error.code === '23505') return { ok: false, duplicate: true };
+      throw error;
+    }
+    const missing: string[] = [];
+    const optional: Array<[string, string | null | undefined]> = [['birthday', birthday], ['manual_last_visit', manual_last_visit]];
+    for (const [key, value] of optional) {
+      if (value === undefined) continue;
+      const { error: optErr } = await getDb().from('clients').update({ [key]: value }).eq('id', id).eq('professional_id', professionalId);
+      if (optErr) {
+        console.warn(`[clients] Coluna "${key}" ausente — rode a migração (v2 / v54):`, optErr.message);
+        missing.push(key);
+      }
+    }
+    return { ok: true, missing };
+  },
+
+  /**
+   * O agendamento guarda o nome e o WhatsApp de quem marcou. Quando o contato
+   * muda de número, os agendamentos dele acompanham (senão o histórico some da
+   * ficha e o lembrete vai para o número velho). O nome só é trocado onde era
+   * igual ao antigo: no mesmo telefone pode haver agendamento de outra pessoa.
+   */
+  relinkClientAppointments: async (
+    professionalId: string,
+    change: { oldWhatsapp: string; newWhatsapp: string; oldName: string; newName: string },
+  ): Promise<void> => {
+    if (!isSupabaseConfigured) {
+      mockDb.relinkClientAppointments?.(professionalId, change);
+      return;
+    }
+    if (change.oldWhatsapp !== change.newWhatsapp) {
+      const { error } = await getDb().from('appointments')
+        .update({ client_whatsapp: change.newWhatsapp })
+        .eq('professional_id', professionalId).eq('client_whatsapp', change.oldWhatsapp);
+      if (error) throw error;
+    }
+    if (change.oldName !== change.newName) {
+      const { error } = await getDb().from('appointments')
+        .update({ client_name: change.newName })
+        .eq('professional_id', professionalId).eq('client_whatsapp', change.newWhatsapp).eq('client_name', change.oldName);
+      if (error) throw error;
+    }
   },
 
   // Ficha técnica / observações da cliente (requer migração v7). Retorna false se a coluna não existir.

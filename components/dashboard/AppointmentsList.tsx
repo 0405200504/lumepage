@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
+import { PAYMENT_METHODS as PAYMENT_OPTIONS, PAYMENT_UNDECIDED, paymentKey } from '@/lib/payment';
+import { Modal } from '../ui/Modal';
 import { useRouter } from 'next/navigation';
 import { Appointment, Setting, AppointmentStatus, Service, Client } from '@/types/database';
 import {
@@ -24,7 +26,7 @@ import { statusMeta } from '@/lib/appointments/status';
 import { resolveAppointmentServices, sumPriceCents, sumDurationMinutes, formatServiceNames, serviceIdsOf } from '@/lib/appointments/services';
 import { buildReminderLink, buildWhatsappLink, fillTemplate, formatDateBR, formatPriceBRL } from '@/lib/whatsapp';
 
-const PAYMENT_METHODS = ['PIX', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Não sei ainda'];
+const PAYMENT_METHODS: string[] = [...PAYMENT_OPTIONS, PAYMENT_UNDECIDED];
 
 interface AppointmentsListProps {
   initialAppointments: Appointment[];
@@ -200,6 +202,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [cancellationReason, setCancellationReason] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  // Finalizar: pergunta como foi pago, que é quando a profissional sabe.
+  const [finishing, setFinishing] = useState<Appointment | null>(null);
+  const [finishPay, setFinishPay] = useState('');
+  const [finishBusy, setFinishBusy] = useState(false);
+  const openFinish = (app: Appointment) => {
+    setFinishing(app);
+    // Já vem marcado o que a cliente escolheu ao agendar, se ela escolheu.
+    setFinishPay(paymentKey(app.payment_method) ? (app.payment_method || '') : '');
+  };
 
   const filteredAppointments = initialAppointments.filter(app => {
     const matchesSearch =
@@ -260,6 +271,20 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         apps: apps.sort((x, y) => x.start_time.localeCompare(y.start_time)),
       }));
   })();
+
+  const confirmFinish = async () => {
+    if (!finishing) return;
+    const app = finishing;
+    setFinishBusy(true);
+    try {
+      if (finishPay && finishPay !== (app.payment_method || '')) {
+        const res = await updateAppointmentAction(app.id, professionalId, { paymentMethod: finishPay });
+        if (!res.success) { error('Falha', res.error || 'Não foi possível salvar a forma de pagamento.'); return; }
+      }
+      setFinishing(null);
+      await handleUpdateStatus(app.id, 'completed', undefined, app.status);
+    } finally { setFinishBusy(false); }
+  };
 
   const handleUpdateStatus = async (id: string, status: AppointmentStatus, reason?: string, prevStatus?: AppointmentStatus) => {
     setUpdatingId(id);
@@ -433,7 +458,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         </button>
       )}
       {app.status === 'confirmed' && (
-        <button onClick={() => handleUpdateStatus(app.id, 'completed', undefined, app.status)} disabled={updatingId === app.id} title="Marcar como finalizado" className={`${iconBtn} hover:bg-wine-50 text-wine-700`}>
+        <button onClick={() => openFinish(app)} disabled={updatingId === app.id} title="Marcar como finalizado" className={`${iconBtn} hover:bg-wine-50 text-wine-700`}>
           <CheckCircle className="h-4 w-4" />
           <span className={iconLabel}>Finalizar</span>
         </button>
@@ -1042,6 +1067,46 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         </div>
         </Portal>
       )}
+
+      {/* Finalizar atendimento: como foi pago */}
+      <Modal
+        open={!!finishing}
+        onClose={() => setFinishing(null)}
+        busy={finishBusy}
+        trail={['Agendamentos', 'Finalizar']}
+        title="Como foi pago?"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setFinishing(null)} disabled={finishBusy}>Cancelar</Button>
+            <Button onClick={confirmFinish} loading={finishBusy}>Finalizar atendimento</Button>
+          </>
+        }
+      >
+        {finishing && (
+          <div className="space-y-3">
+            <p className="text-body-sm text-n-600">
+              {finishing.client_name} · {apptServiceLabel(finishing)}
+            </p>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Forma de pagamento">
+              {PAYMENT_OPTIONS.map(method => {
+                const on = finishPay === method;
+                return (
+                  <button key={method} type="button" role="radio" aria-checked={on}
+                    onClick={() => setFinishPay(on ? '' : method)}
+                    className={`py-2.5 px-3 rounded-xl text-caption font-semibold border transition-ui text-left ${
+                      on ? 'bg-wine-700 text-white border-wine-700' : 'bg-white text-n-600 border-n-200 hover:border-wine-700/40'
+                    }`}>
+                    {method}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-caption text-n-500">
+              Com a forma de pagamento, o financeiro desconta a taxa da maquininha. Se não souber agora, finalize assim mesmo e informe depois em Editar.
+            </p>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 };
