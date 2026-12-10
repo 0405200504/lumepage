@@ -18,25 +18,52 @@ export const CTA_MICROCOPY = "7 dias grátis · Sem cartão · Sem fidelidade";
 /** Texto da faixa fixa no topo da página. */
 export const TRIAL_BANNER = "7 dias grátis · sem cartão";
 
+/** Plano gravado na conta. Hoje só existe um à venda; os outros dois são de quem assinou antes. */
 export type PlanoId = "start" | "pro" | "premium";
 
 /**
- * Checkout da Hubla por plano e periodicidade.
+ * O plano à venda: um só, com tudo liberado. A pessoa escolhe só como paga.
  *
- * A seção de planos NÃO é teste grátis: é compra direta, e o botão manda pro
- * checkout sem passar pelo cadastro.
- *
- * Os mesmos links do fluxo de upgrade dentro do painel — anuais em
- * lib/subscription/entitlements.ts, os seis em components/subscription/PlanosOverlay.tsx.
+ * Os valores precisam bater com o que a Hubla cobra nos dois links de
+ * `CHECKOUT` (conferido no checkout público em 10/12/2026: anual em 12x de
+ * R$ 79,90 = R$ 958,80; mensal R$ 99,90). Mudou o preço lá, muda aqui.
  */
-export const CHECKOUT: Record<PlanoId, { mensal: string; anual: string }> = {
+export const PLANO = {
+  nome: "Lume",
+  /** Id gravado na conta de quem compra hoje. */
+  id: "pro" as PlanoId,
+  anualPorMes: "79,90",
+  anualTotal: "958,80",
+  mensal: "99,90",
+  /** 12 × 99,90 − 958,80 */
+  economiaAno: "240",
+} as const;
+
+/**
+ * Checkout da Hubla do plano único, por periodicidade.
+ *
+ * São os links que antes eram do "Pro": já cobravam esses valores, então quem
+ * já assinava o Pro continua no mesmo produto da Hubla.
+ *
+ * A seção de preço NÃO é teste grátis: é compra direta, e o botão manda pro
+ * checkout sem passar pelo cadastro. O paywall do painel usa os mesmos links.
+ */
+export const CHECKOUT: { mensal: string; anual: string } = {
+  mensal: "https://pay.hub.la/Ijgtp0VTZ3QXmyCvAPKe",
+  anual: "https://pay.hub.la/kp8OZWVfP7tLSWpMx5ok",
+};
+
+/**
+ * Checkouts dos planos antigos (Start e Premium), fora de venda.
+ *
+ * Ficam só para o webhook: quem assinou antes continua sendo cobrado por eles,
+ * e cada renovação precisa ser reconhecida (lib/subscription/hubla.ts). Hoje
+ * qualquer plano pago libera tudo.
+ */
+export const CHECKOUT_ANTIGOS: Record<"start" | "premium", { mensal: string; anual: string }> = {
   start: {
     mensal: "https://pay.hub.la/W0OcCJoqELUskNPEhbdL",
     anual: "https://pay.hub.la/AgzZbpcOki2gtS9voVrq",
-  },
-  pro: {
-    mensal: "https://pay.hub.la/Ijgtp0VTZ3QXmyCvAPKe",
-    anual: "https://pay.hub.la/kp8OZWVfP7tLSWpMx5ok",
   },
   premium: {
     mensal: "https://pay.hub.la/G1EIrESSFgnth0kXxCPC",
@@ -45,7 +72,7 @@ export const CHECKOUT: Record<PlanoId, { mensal: string; anual: string }> = {
 };
 
 /**
- * Quem está comprando. Só existe dentro do painel (paywall/upgrade), onde a
+ * Quem está comprando. Só existe dentro do painel (paywall), onde a
  * profissional já está logada — na página de vendas ninguém se identificou ainda.
  */
 export type CheckoutIdentity = {
@@ -63,12 +90,8 @@ export type CheckoutIdentity = {
  * pagamento cair na conta certa mesmo quando a pessoa paga com outro e-mail.
  * Ver app/api/webhooks/hubla/route.ts.
  */
-export function checkoutLink(
-  plano: PlanoId,
-  anual: boolean,
-  identity?: CheckoutIdentity | null,
-): string {
-  const base = CHECKOUT[plano][anual ? "anual" : "mensal"];
+export function checkoutLink(anual: boolean, identity?: CheckoutIdentity | null): string {
+  const base = CHECKOUT[anual ? "anual" : "mensal"];
   if (!identity) return base;
 
   const q = new URLSearchParams();

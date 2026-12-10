@@ -2,8 +2,6 @@ import React from 'react';
 import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { WaitlistPanel } from '@/components/dashboard/WaitlistPanel';
-import { professionalCan } from '@/lib/subscription/guard';
-import { UpgradeRequired } from '@/components/subscription/UpgradeRequired';
 
 export const metadata = {
   title: 'Lista de Espera | Lume Agenda',
@@ -14,7 +12,6 @@ export default async function WaitlistPage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  if (!(await professionalCan(professionalId, 'waitlist'))) return <UpgradeRequired capability="waitlist" professionalId={professionalId} />;
 
   const [entries, services] = await Promise.all([
     dbService.getWaitlistByProfessional(professionalId),

@@ -8,7 +8,7 @@ const linhas = [
   { label: "Agenda", hoje: "Caderno + print + memória", lume: "Uma agenda só, no celular" },
   { label: "Confirmação", hoje: "Você lembra (ou esquece)", lume: "Automática no WhatsApp" },
   { label: "No-show", hoje: "Prejuízo silencioso", lume: "Lembrete antes reduz falta" },
-  { label: "Cliente antiga", hoje: "Some e não volta", lume: "Disparo traz ela de volta" },
+  { label: "Cliente antiga", hoje: "Some e não volta", lume: "Mensagem automática traz ela de volta" },
   { label: "Faturamento", hoje: "“Acho que foi um mês bom”", lume: "Número exato no dashboard" },
   { label: "Seu domingo", hoje: "Respondendo direct", lume: "Seu" },
 ];

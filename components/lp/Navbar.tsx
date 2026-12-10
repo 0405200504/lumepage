@@ -33,7 +33,7 @@ const links = [
   { label: "Quanto custa", href: "#a-conta", id: "a-conta" },
   { label: "Como funciona", href: "#como-funciona", id: "como-funciona" },
   { label: "Painel", href: "#painel", id: "painel" },
-  { label: "Planos", href: "#planos", id: "planos" },
+  { label: "Preço", href: "#planos", id: "planos" },
   { label: "Perguntas", href: "#faq", id: "faq" },
 ];
 

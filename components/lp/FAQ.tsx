@@ -5,6 +5,7 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import Reveal from "./Reveal";
 import SectionLabel from "./SectionLabel";
 import { crossFade, spring } from "@/lib/lp/motion";
+import { PLANO } from "@/lib/lp/site";
 
 const faqs = [
   {
@@ -36,21 +37,19 @@ const faqs = [
     a: "Não. Você cria a conta, usa 7 dias com tudo liberado e só decide depois.",
   },
 
+  {
+    q: "Tem um plano mais caro com mais coisa?",
+    a: `Não. A Lume tem um plano só, com tudo liberado. Você escolhe apenas como paga: R$ ${PLANO.mensal} no mensal ou R$ ${PLANO.anualPorMes} por mês no anual.`,
+  },
+
   /* ------------------------------------------------------------------
-   * TODO — 2 objeções do documento de copy que dependem de informação
-   * que só você tem sobre o produto. Preencha a resposta e descomente:
+   * TODO — objeção do documento de copy que depende de informação que só
+   * você tem sobre o produto. Preencha a resposta e descomente:
    *
    * {
    *   q: "Funciona pra clínica com mais de uma profissional?",
-   *   a: "[Responder conforme o produto suporta hoje. Se suportar, é
-   *       argumento forte pro Premium. Se ainda não suportar, diga que
-   *       está no roteiro e NÃO prometa data.]",
-   * },
-   * {
-   *   q: "Como funcionam os disparos no WhatsApp?",
-   *   a: "[Explicar em uma frase simples, sem termo técnico: se é pelo
-   *       número da profissional, o que precisa conectar e quais são os
-   *       limites por plano.]",
+   *   a: "[Responder conforme o produto suporta hoje. Se ainda não
+   *       suportar, diga que está no roteiro e NÃO prometa data.]",
    * },
    * ------------------------------------------------------------------ */
 ];

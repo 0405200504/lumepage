@@ -23,7 +23,7 @@
  * não existe em nenhum evento — por isso nada era liberado.
  */
 
-import { CHECKOUT, type PlanoId } from '@/lib/lp/site';
+import { CHECKOUT, CHECKOUT_ANTIGOS, PLANO, type PlanoId } from '@/lib/lp/site';
 
 /** O que o evento manda o app fazer com a assinatura. */
 export type HublaIntent = 'activate' | 'revoke' | 'past_due' | 'ignore';
@@ -59,12 +59,19 @@ export type HublaEvent = {
  * página de vendas e o paywall usam (lib/lp/site.ts). Fonte única de propósito:
  * trocar um link lá reconfigura o webhook aqui sem ninguém lembrar de mexer.
  *
+ * Entram o plano à venda e os dois antigos: quem assinou Start ou Premium
+ * continua renovando por aqueles links.
+ *
  * O slug de `pay.hub.la/<slug>` é o id da oferta, e é ele que a Hubla manda em
  * `event.product.id` / `event.products[].offers[].id`.
  */
 export const CHECKOUT_INDEX: Record<string, { plan: PlanoId; months: number }> = (() => {
   const index: Record<string, { plan: PlanoId; months: number }> = {};
-  for (const [plan, links] of Object.entries(CHECKOUT) as [PlanoId, { mensal: string; anual: string }][]) {
+  const todos: [PlanoId, { mensal: string; anual: string }][] = [
+    [PLANO.id, CHECKOUT],
+    ...(Object.entries(CHECKOUT_ANTIGOS) as [PlanoId, { mensal: string; anual: string }][]),
+  ];
+  for (const [plan, links] of todos) {
     index[checkoutId(links.mensal)] = { plan, months: 1 };
     index[checkoutId(links.anual)] = { plan, months: 12 };
   }
@@ -186,7 +193,7 @@ function sckFromUrl(url: string | null): string | null {
   }
 }
 
-/** Primeiro id do payload que bate com um dos nossos seis checkouts. */
+/** Primeiro id do payload que bate com um dos nossos checkouts (o atual ou os antigos). */
 export function matchPlan(offerIds: string[]): HublaPlanMatch | null {
   for (const id of offerIds) {
     const hit = CHECKOUT_INDEX[id];

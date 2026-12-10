@@ -135,7 +135,7 @@ export default async function AdminProfessionalsPage({ searchParams }: { searchP
                     { value: 'cancelled', label: 'Canceladas' },
                   ]} />
                 <FilterSelect basePath={BASE} name="plan" label="Plano" allLabel="Plano"
-                  options={[{ value: 'start', label: 'Start' }, { value: 'pro', label: 'Pro' }, { value: 'premium', label: 'Premium' }, { value: 'none', label: 'Sem plano (legada)' }]} />
+                  options={[{ value: 'pro', label: 'Lume' }, { value: 'start', label: 'Start (antigo)' }, { value: 'premium', label: 'Premium (antigo)' }, { value: 'none', label: 'Sem plano (legada)' }]} />
                 <FilterSelect basePath={BASE} name="stage" label="Etapa" allLabel="Etapa"
                   options={Object.entries(STAGE_LABEL).map(([value, label]) => ({ value, label }))} />
                 <FilterSelect basePath={BASE} name="health" label="Saúde" allLabel="Saúde"

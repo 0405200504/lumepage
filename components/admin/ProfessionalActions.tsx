@@ -148,9 +148,9 @@ function PlanDialog({ id, brandName, plan, subscriptionStatus, endsAt, onClose, 
           <span className="block text-caption font-semibold text-n-600 mb-1.5">Plano</span>
           <select className={field} value={form.plan ?? ''} onChange={e => setForm(f => ({ ...f, plan: (e.target.value || null) as PlanChange['plan'] }))}>
             <option value="">Sem plano (legada)</option>
-            <option value="start">Start</option>
-            <option value="pro">Pro</option>
-            <option value="premium">Premium</option>
+            <option value="pro">Lume (plano único)</option>
+            <option value="start">Start (antigo)</option>
+            <option value="premium">Premium (antigo)</option>
           </select>
         </label>
 

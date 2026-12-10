@@ -74,8 +74,9 @@ function friendlyQrError(message?: string | null): string {
  * Diagnóstico, teste de envio e webhook continuam como actions do servidor,
  * para uso do suporte.
  *
- * O atendimento por IA está desligado nesta versão (ver lib/whatsapp/flags.ts) —
- * os campos da persona continuam no banco e são preservados a cada salvamento.
+ * A Lume não responde clientes com IA (o robô saiu do produto em 10/12/2026).
+ * Os campos antigos da persona continuam no banco e são preservados a cada
+ * salvamento.
  */
 export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPanelProps) {
   const { success, error } = useToast();

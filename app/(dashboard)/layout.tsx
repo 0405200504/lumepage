@@ -15,7 +15,6 @@ import { ForcePasswordChange } from '@/components/auth/ForcePasswordChange';
 import { AppSplash } from '@/components/ui/AppSplash';
 import { mustChangePassword } from '@/lib/auth/must-change-password';
 import { professionalPrecisaOnboarding } from '@/lib/auth/onboarding';
-import { planEnforced } from '@/lib/subscription/entitlements';
 import { accessBlockFor, type AccessBlock } from '@/lib/subscription/access-rules';
 import { ContaIndisponivelOverlay } from '@/components/subscription/ContaIndisponivelOverlay';
 import type { CheckoutIdentity } from '@/lib/lp/site';
@@ -39,13 +38,10 @@ export default async function DashboardLayout({
   let brandName = '';
   let avatarUrl: string | null = null;
   let slug = '';
-  let pendingConversations = 0;
   // Por que a conta está bloqueada (teste/plano vencido, assinatura encerrada,
   // pausada/encerrada pelo admin) — ou null se pode usar o painel.
   let accessBlock: AccessBlock | null = null;
-  let subscriptionPlan: string | null = null;
   let subscriptionStatus: string | null = null;
-  let enforcePlan = false;
   // Carimbo do checkout: faz o pagamento na Hubla voltar pra ESTA conta.
   let checkoutIdentity: CheckoutIdentity | null = null;
   let precisaBoasVindas = false;
@@ -55,10 +51,7 @@ export default async function DashboardLayout({
 
   if (session.professional_id) {
     try {
-      const [prof, paused] = await Promise.all([
-        dbService.getProfessionalById(session.professional_id),
-        dbService.getPausedConversations(session.professional_id).catch(() => []),
-      ]);
+      const prof = await dbService.getProfessionalById(session.professional_id);
       if (prof) {
         // Conta criada com o Google que ainda não passou pelas boas-vindas.
         // O redirect acontece FORA do try: redirect() funciona lançando, e o
@@ -69,7 +62,6 @@ export default async function DashboardLayout({
         avatarUrl = prof.profile_image_url ?? null;
         tourCompleted = prof.tour_completed_at === undefined ? undefined : prof.tour_completed_at !== null;
         slug = prof.slug;
-        subscriptionPlan = prof.subscription_plan ?? null;
         subscriptionStatus = prof.subscription_status ?? null;
         checkoutIdentity = {
           professionalId: prof.id,
@@ -78,15 +70,11 @@ export default async function DashboardLayout({
           phone: prof.whatsapp,
         };
 
-        // Contas legadas nunca são limitadas por plano.
-        enforcePlan = planEnforced({ createdAt: prof.created_at, status: prof.subscription_status });
-
         // A MESMA regra que as actions e as rotas de IA usam
         // (lib/subscription/access-rules.ts): o que ela vê e o que ela consegue
         // fazer não podem divergir.
         accessBlock = accessBlockFor(prof);
       }
-      pendingConversations = paused.length;
     } catch (e) {
       console.error('Erro ao buscar profissional no layout:', e);
     }
@@ -117,9 +105,6 @@ export default async function DashboardLayout({
         brandName={brandName || session.name}
         slug={slug}
         avatarUrl={avatarUrl}
-        plan={subscriptionPlan}
-        enforcePlan={enforcePlan}
-        pendingConversations={pendingConversations}
       />
 
       <div className="flex-1 flex flex-col min-w-0">

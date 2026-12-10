@@ -11,9 +11,13 @@ export interface PlanRow {
   sort_order: number;
 }
 
-/** Usado enquanto a migration v33 (tabela `plans`) não roda. */
+/**
+ * Usado enquanto a migration v33 (tabela `plans`) não roda. Desde 10/12/2026 só
+ * o `pro` ("Lume", tudo liberado) está à venda; Start e Premium ficam para as
+ * assinaturas antigas que ainda renovam.
+ */
 export const FALLBACK_PLANS: PlanRow[] = [
-  { key: 'start', name: 'Start', price_cents: 4900, billing_cycle: 'monthly', description: 'Agenda, serviços e link público.', is_active: true, sort_order: 1 },
-  { key: 'pro', name: 'Pro', price_cents: 9900, billing_cycle: 'monthly', description: 'Tudo do Start + financeiro, CRM e vendas.', is_active: true, sort_order: 2 },
-  { key: 'premium', name: 'Premium', price_cents: 14900, billing_cycle: 'monthly', description: 'Tudo do Pro + bot de WhatsApp e Minha Página.', is_active: true, sort_order: 3 },
+  { key: 'pro', name: 'Lume', price_cents: 9990, billing_cycle: 'monthly', description: 'Plano único, com tudo liberado. Anual: 12x de R$ 79,90.', is_active: true, sort_order: 1 },
+  { key: 'start', name: 'Start (antigo)', price_cents: 4900, billing_cycle: 'monthly', description: 'Fora de venda. Assinaturas antigas, hoje com tudo liberado.', is_active: false, sort_order: 2 },
+  { key: 'premium', name: 'Premium (antigo)', price_cents: 14900, billing_cycle: 'monthly', description: 'Fora de venda. Assinaturas antigas, hoje com tudo liberado.', is_active: false, sort_order: 3 },
 ];

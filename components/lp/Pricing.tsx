@@ -5,9 +5,9 @@ import PricingPlans from "./PricingPlans";
 import { CTA_LINK } from "@/lib/lp/site";
 
 /**
- * Seção de planos da página de vendas.
- * A grade em si (toggle + cartões) mora em PricingPlans, compartilhada com o
- * paywall de trial vencido — aqui ficam só a moldura e o texto de venda.
+ * Seção de preço da página de vendas: um plano só, mensal ou anual.
+ * O cartão em si (toggle + preço + recursos) mora em PricingPlans, compartilhado
+ * com o paywall de teste vencido — aqui ficam só a moldura e o texto de venda.
  */
 export default function Pricing() {
   return (
@@ -15,13 +15,14 @@ export default function Pricing() {
       <div className="container-lume">
         <Reveal>
           <div className="mx-auto max-w-2xl text-center">
-            <SectionLabel>Planos e preços</SectionLabel>
+            <SectionLabel>Preço</SectionLabel>
             <h2 className="mt-4 font-sora text-3xl font-semibold leading-[1.08] text-grafite sm:text-4xl">
-              Assine e comece hoje.{" "}
-              <span className="accent text-bordo">Sem fidelidade.</span>
+              Um plano só.{" "}
+              <span className="accent text-bordo">Com tudo dentro.</span>
             </h2>
             <p className="mt-5 text-base leading-relaxed text-grafite/70 sm:text-lg">
-              Aqui você contrata o plano de uma vez, direto no checkout. Se
+              Nada de escolher entre versões: quem assina a Lume usa tudo o
+              que ela tem. Você só decide se paga por mês ou por ano. Se
               prefere experimentar antes,{" "}
               <a
                 href={CTA_LINK}
