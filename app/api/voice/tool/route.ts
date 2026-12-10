@@ -1,6 +1,6 @@
-import { authService } from '@/lib/auth/auth';
 import { rateLimit } from '@/lib/rate-limit';
 import { buildAssistantTools, todayInSaoPaulo, WRITE_TOOLS } from '@/lib/assistant/agent';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 // Algumas ferramentas leem a agenda inteira; o mesmo teto do chat de texto.
 export const maxDuration = 30;
@@ -13,7 +13,7 @@ export const maxDuration = 30;
  * requisição. Os argumentos passam pelo mesmo schema (zod) do chat de texto.
  */
 export async function POST(req: Request) {
-  const session = await authService.getCurrentUser();
+  const session = await getPanelSession();
   if (!session?.professional_id) {
     return Response.json({ error: 'Não autorizado.' }, { status: 401 });
   }

@@ -2,6 +2,8 @@ import { tool } from 'ai';
 import { isMultiPlace, publicPlaces, resolveLocation } from '@/lib/locations/places';
 import { z } from 'zod';
 import { paidItems, paymentSummary, sanitizeFees } from '@/lib/payment';
+import { hasRepasse, repasseItems, repasseSummary } from '@/lib/repasse';
+import { loadRepasseContext } from '@/lib/repasse-context';
 import { dbService } from '@/lib/supabase/db';
 import {
   appointmentRevenueCents, indexServices, productRevenueCents, productSaleCostCents, productSaleRevenueCents,
@@ -250,13 +252,14 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           .describe('true só se ela perguntar de saldo, contas a receber/vencidos ou projeção do mês'),
       }),
       execute: async ({ month, from, to, include_current_status }) => {
-        const [appointments, services, transactions, fixed, productSales, finSettings] = await Promise.all([
+        const [appointments, services, transactions, fixed, productSales, finSettings, repasseCtx] = await Promise.all([
           dbService.getAppointmentsByProfessional(professionalId),
           dbService.getServicesByProfessional(professionalId),
           dbService.getTransactionsByProfessional(professionalId),
           dbService.getFixedExpensesByProfessional(professionalId),
           loadProductSales(professionalId),
           dbService.getSettingsByProfessional(professionalId).catch(() => null),
+          loadRepasseContext(professionalId),
         ]);
         const byId = indexServices(services);
         // Taxas da maquininha da conta: saem de cada recebimento, como na tela de Contas.
@@ -280,8 +283,11 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           const entradas = mt.grossRevenue + mt.productRevenue + mt.manualIncome;
           const pagos = paidItems(appointments, byId, productSales, fees, r);
           const taxas = pagos.reduce((sum, p) => sum + p.feeCents, 0);
-          const saidas = mt.variableCosts + mt.productCosts + mt.fixedCosts + fixas + taxas;
-          return { mt, fixas, taxas, pagos, entradas, saidas, lucro: entradas - saidas };
+          // Repasse ao espaço onde ela atende (porcentagem de cada serviço).
+          const repasses = repasseItems(appointments, byId, repasseCtx, r);
+          const repasse = repasses.reduce((sum, p) => sum + p.repasseCents, 0);
+          const saidas = mt.variableCosts + mt.productCosts + mt.fixedCosts + fixas + taxas + repasse;
+          return { mt, fixas, taxas, pagos, repasses, repasse, entradas, saidas, lucro: entradas - saidas };
         };
         const cur = numbers(range);
 
@@ -292,6 +298,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         }
         if (cur.fixas) despesas.set('Contas fixas', (despesas.get('Contas fixas') ?? 0) + cur.fixas);
         if (cur.taxas) despesas.set('Taxa da maquininha', (despesas.get('Taxa da maquininha') ?? 0) + cur.taxas);
+        if (cur.repasse) despesas.set('Repasse ao espaço', (despesas.get('Repasse ao espaço') ?? 0) + cur.repasse);
 
         // Situação de agora (independe do período pedido) — só se ela perguntou.
         const situacao = () => {
@@ -307,7 +314,8 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
               const start = monthIdx(spDate(f.created_at));
               return start > nowIdx ? s : s + f.amount_cents * (nowIdx - start + 1);
             }, 0)
-            - paidItems(appointments, byId, productSales, fees).filter(p => upToNow(p.date)).reduce((s, p) => s + p.feeCents, 0);
+            - paidItems(appointments, byId, productSales, fees).filter(p => upToNow(p.date)).reduce((s, p) => s + p.feeCents, 0)
+            - repasseItems(appointments, byId, repasseCtx).filter(p => upToNow(p.date)).reduce((s, p) => s + p.repasseCents, 0);
           const aging = receivablesAging(appointments, byId, today);
           const proj = projectionForMonth(appointments, byId, today);
           return {
@@ -343,6 +351,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
             contas_fixas: reais(cur.fixas),
             despesas_lancadas: reais(cur.mt.fixedCosts),
             taxas_da_maquininha: reais(cur.taxas),
+            repasse_ao_espaco: reais(cur.repasse),
             total: reais(cur.saidas),
           },
           lucro_liquido: reais(cur.lucro),
@@ -357,6 +366,12 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           perdido_com_cancelamentos_e_faltas: reais(cur.mt.lostRevenue),
           formas_de_pagamento: paymentSummary(cur.pagos, fees).rows
             .map(p => ({ forma: p.label, valor: reais(p.grossCents), quantidade: p.count, taxa_pct: p.ratePercent, taxa: reais(p.feeCents), sobra: reais(p.netCents) })),
+          ...(hasRepasse(repasseCtx) ? {
+            repasse_por_local: repasseSummary(cur.repasses).rows.map(r => ({
+              local: r.placeName, repasse_pct: r.percent, faturado: reais(r.grossCents),
+              repasse_ao_espaco: reais(r.repasseCents), fica_com_ela: reais(r.keepCents),
+            })),
+          } : {}),
           despesas_por_categoria: [...despesas.entries()].sort((a, b) => b[1] - a[1])
             .map(([categoria, v]) => ({ categoria, valor: reais(v) })),
           ...(prevRange ? (() => {

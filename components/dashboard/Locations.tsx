@@ -3,9 +3,11 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { MapPin, Plus, Pencil, Trash2 } from 'lucide-react';
+import { MAX_REPASSE_PERCENT, sanitizeRepasse } from '@/lib/repasse';
+import { formatPercent } from '@/lib/payment';
 import type { AvailabilityRule, ProfessionalLocation } from '@/types/database';
 import { activeLocations, placeLine, weekdaysAt, weekdaysLabel } from '@/lib/locations/places';
-import { saveLocationAction, deleteLocationAction, type LocationInput } from '@/app/actions/locations';
+import { saveLocationAction, deleteLocationAction, updateAccountRepasseAction, type LocationInput } from '@/app/actions/locations';
 import { useToast } from '../ui/Toast';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -19,9 +21,15 @@ interface LocationsProps {
   rules: AvailabilityRule[];
   /** Endereço do cadastro: é o "onde" de quem atende num lugar só. */
   profileAddress: { address: string | null; city: string | null; state: string | null };
+  /** Repasse de quem atende num lugar só (settings.repasse_percent). */
+  accountRepasse?: number | null;
+  /** Equipe de um salão com comissão definida pela dona: ela vale e não se edita aqui. */
+  salonShare?: { name: string; percent: number } | null;
 }
 
-const EMPTY: LocationInput = { name: '', address: '', city: '', state: '', note: '' };
+const EMPTY: LocationInput = { name: '', address: '', city: '', state: '', note: '', repassePercent: '' };
+const pctText = (v: number | null | undefined) => { const p = sanitizeRepasse(v); return p > 0 ? formatPercent(p) : ''; };
+const onlyPercent = (v: string) => v.replace(/[^\d.,]/g, '').slice(0, 5);
 
 /**
  * ONDE VOCÊ ATENDE — vários locais.
@@ -31,7 +39,7 @@ const EMPTY: LocationInput = { name: '', address: '', city: '', state: '', note:
  * logo abaixo ganha, em cada dia, a escolha de onde ela está. A cliente passa
  * a escolher a cidade antes do dia, e a página mostra os dois endereços.
  */
-export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLocations, rules, profileAddress }) => {
+export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLocations, rules, profileAddress, accountRepasse = 0, salonShare = null }) => {
   const router = useRouter();
   const { success, error } = useToast();
 
@@ -47,6 +55,32 @@ export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLoc
   const [form, setForm] = useState<LocationInput | null>(null);
   const [saving, setSaving] = useState(false);
   const [toDelete, setToDelete] = useState<ProfessionalLocation | null>(null);
+
+  const openEdit = (l: ProfessionalLocation) => setForm({
+    id: l.id, name: l.name, address: l.address ?? '', city: l.city ?? '', state: l.state ?? '', note: l.note ?? '',
+    repassePercent: pctText(l.repasse_percent),
+  });
+
+  // Lugar único: o repasse é da conta.
+  const [single, setSingle] = useState(() => sanitizeRepasse(accountRepasse));
+  const [singleDraft, setSingleDraft] = useState<string | null>(null);
+  const saveSingle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (singleDraft === null) return;
+    setSaving(true);
+    try {
+      const res = await updateAccountRepasseAction(professionalId, singleDraft);
+      if (!res.success) { error('Não foi possível salvar', res.error || 'Tente novamente.'); return; }
+      setSingle(res.percent);
+      setSingleDraft(null);
+      success('Repasse salvo', res.percent > 0 ? `Em Contas, ${formatPercent(res.percent)}% de cada atendimento já aparece como repasse ao espaço.` : 'O financeiro não desconta mais repasse.');
+      router.refresh();
+    } catch {
+      error('Erro', 'Não foi possível salvar o repasse.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const set = (k: keyof LocationInput) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm(f => (f ? { ...f, [k]: e.target.value } : f));
@@ -127,7 +161,7 @@ export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLoc
                 </span>
                 <button
                   type="button"
-                  onClick={() => setForm({ id: l.id, name: l.name, address: l.address ?? '', city: l.city ?? '', state: l.state ?? '', note: l.note ?? '' })}
+                  onClick={() => openEdit(l)}
                   className="min-w-0 flex-1 text-left rounded-chip focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
                   aria-label={`Editar o local ${l.name}`}
                 >
@@ -139,11 +173,14 @@ export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLoc
                   <span className={`block text-caption ${days ? 'text-n-500' : 'text-warning'}`}>
                     {days ? `Atende ${days}` : 'Nenhum dia da semana neste local ainda'}
                   </span>
+                  {sanitizeRepasse(l.repasse_percent) > 0 && (
+                    <span className="block text-caption text-n-500">Repasse de {formatPercent(sanitizeRepasse(l.repasse_percent))}% ao espaço</span>
+                  )}
                 </button>
                 <Button
                   variant="ghost" size="sm" iconOnly className="max-sm:hidden"
                   aria-label={`Editar o local ${l.name}`}
-                  onClick={() => setForm({ id: l.id, name: l.name, address: l.address ?? '', city: l.city ?? '', state: l.state ?? '', note: l.note ?? '' })}
+                  onClick={() => openEdit(l)}
                 >
                   <Pencil className="h-4 w-4" />
                 </Button>
@@ -165,6 +202,53 @@ export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLoc
             : 'Você ainda não colocou endereço no cadastro.'}
         </p>
       )}
+
+      {salonShare && (
+        <p className="mt-4 border-t border-line pt-4 text-caption text-n-600">
+          <span className="block text-body-sm font-semibold text-heading">Comissão do salão</span>
+          {salonShare.percent > 0
+            ? `${formatPercent(salonShare.percent)}% de cada atendimento fica com o ${salonShare.name}, como a dona do salão definiu.`
+            : `Você fica com 100% dos atendimentos no ${salonShare.name}.`}
+        </p>
+      )}
+
+      {!multi && !salonShare && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-line pt-4">
+          <p className="min-w-0 flex-1 basis-56 text-caption text-n-600">
+            <span className="block text-body-sm font-semibold text-heading">Repasse ao espaço</span>
+            {single > 0
+              ? `${formatPercent(single)}% de cada atendimento fica com o espaço onde você atende. O financeiro já desconta.`
+              : 'Atende no espaço de outra pessoa e deixa uma porcentagem? Informe quanto, e o financeiro separa a sua parte.'}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => setSingleDraft(pctText(single))}>
+            {single > 0 ? 'Alterar repasse' : 'Informar repasse'}
+          </Button>
+        </div>
+      )}
+
+      <Modal
+        open={singleDraft !== null}
+        onClose={() => setSingleDraft(null)}
+        busy={saving}
+        title="Repasse ao espaço"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setSingleDraft(null)} disabled={saving}>Cancelar</Button>
+            <Button type="submit" form="repasse-form" loading={saving}>Salvar</Button>
+          </>
+        }
+      >
+        {singleDraft !== null && (
+          <form id="repasse-form" onSubmit={saveSingle} className="space-y-5">
+            <Field label="Quanto do atendimento fica com o espaço (%)" hint={`Ex.: 30 se o espaço fica com 30% e você com 70%. Deixe em branco se não repassa nada. Máximo de ${MAX_REPASSE_PERCENT}%.`}>
+              <input inputMode="decimal" value={singleDraft} onChange={e => setSingleDraft(onlyPercent(e.target.value))} placeholder="0" className="field-input num" autoFocus />
+            </Field>
+            <p className="rounded-card bg-n-25 px-4 py-3 text-caption text-n-600">
+              O repasse sai do valor dos serviços, antes da taxa da maquininha, e aparece em Contas como saída. Produto vendido não entra. Se você paga aluguel fixo, cadastre em Contas fixas.
+            </p>
+          </form>
+        )}
+      </Modal>
 
       <Modal
         open={!!form}
@@ -207,6 +291,15 @@ export const Locations: React.FC<LocationsProps> = ({ professionalId, initialLoc
             </div>
             <Field label="Observação" hint="Opcional. Aparece para a cliente junto do endereço.">
               <input maxLength={160} value={form.note ?? ''} onChange={set('note')} placeholder="Ex.: Sala 3, 2º andar" className="field-input" />
+            </Field>
+            <Field label="Repasse a este espaço (%)" hint={`Só se você deixa uma porcentagem do atendimento neste lugar. Ex.: 30 se o espaço fica com 30%. Em branco = nada. Máximo de ${MAX_REPASSE_PERCENT}%.`}>
+              <input
+                inputMode="decimal"
+                value={String(form.repassePercent ?? '')}
+                onChange={e => setForm(f => (f ? { ...f, repassePercent: onlyPercent(e.target.value) } : f))}
+                placeholder="0"
+                className="field-input num"
+              />
             </Field>
           </form>
         )}

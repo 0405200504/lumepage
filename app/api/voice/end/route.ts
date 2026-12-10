@@ -1,6 +1,6 @@
-import { authService } from '@/lib/auth/auth';
 import { BudgetUnavailable } from '@/lib/assistant/budget';
 import { finishVoiceCall, getOwnVoiceCall } from '@/lib/assistant/voice-calls';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 /**
  * Fim da conversa pelo app (botão encerrar, prazo, silêncio longo ou a aba
@@ -8,7 +8,7 @@ import { finishVoiceCall, getOwnVoiceCall } from '@/lib/assistant/voice-calls';
  * servidor encerra a chamada na OpenAI e fecha a conta dela.
  */
 export async function POST(req: Request) {
-  const session = await authService.getCurrentUser();
+  const session = await getPanelSession();
   if (!session?.professional_id) return Response.json({ error: 'Não autorizado.' }, { status: 401 });
 
   let callId = '';

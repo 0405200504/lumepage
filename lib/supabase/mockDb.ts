@@ -1,7 +1,7 @@
 import {
   Professional, Profile, Service, AvailabilityRule,
   TimeBlock, Setting, Client, Appointment, AppointmentStatus, BlockType,
-  Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
+  Transaction, Task, FixedExpense, Salon, SalonInvite, WaitlistEntry, WaitlistStatus,
   ExtraDay, Product, ProductSale, ProfessionalLocation
 } from '@/types/database';
 
@@ -22,6 +22,7 @@ declare global {
     pushSubscriptions: any[];
   } | undefined;
   var __mockSalons: Salon[] | undefined;
+  var __mockSalonInvites: SalonInvite[] | undefined;
   var __mockWaitlist: WaitlistEntry[] | undefined;
   var __mockExtraDays: ExtraDay[] | undefined;
   var __mockProducts: Product[] | undefined;
@@ -315,6 +316,13 @@ export const mockDb = {
   getProfiles: () => mockData.profiles,
   getProfileByEmail: (email: string) => mockData.profiles.find(p => p.email.toLowerCase() === email.toLowerCase()) || null,
   getProfileByAuthUserId: (id: string) => mockData.profiles.find(p => p.auth_user_id === id) || null,
+  getProfileById: (id: string) => mockData.profiles.find(p => p.id === id) || null,
+  getProfileByProfessionalId: (professionalId: string) => mockData.profiles.find(p => p.professional_id === professionalId) || null,
+  setProfileSalonRole: (profileId: string, salonId: string | null, isManager: boolean) => {
+    const p = mockData.profiles.find(x => x.id === profileId);
+    if (p) { p.salon_id = salonId; p.is_salon_manager = isManager; }
+    return true;
+  },
   createProfile: (data: Omit<Profile, 'created_at' | 'updated_at'>) => {
     const nowStr = new Date().toISOString();
     const newProf: Profile = {
@@ -743,10 +751,51 @@ export const mockDb = {
     (globalThis.__mockSalons ||= []).push(s);
     return s;
   },
-  setProfessionalSalon: (professionalId: string, salonId: string | null) => {
+  setProfessionalSalon: (professionalId: string, salonId: string | null, share?: number | null) => {
     const p = mockData.professionals.find(x => x.id === professionalId);
-    if (p) p.salon_id = salonId;
+    if (p) {
+      p.salon_id = salonId;
+      if (salonId === null) p.salon_share_percent = null;
+      else if (share !== undefined) p.salon_share_percent = share;
+    }
     return true;
+  },
+  setProfessionalSalonShare: (professionalId: string, share: number | null) => {
+    const p = mockData.professionals.find(x => x.id === professionalId);
+    if (p) p.salon_share_percent = share;
+    return true;
+  },
+  getProfessionalsBySalon: (salonId: string) => mockData.professionals
+    .filter(p => p.salon_id === salonId && !p.deleted_at)
+    .sort((a, b) => a.name.localeCompare(b.name)),
+  getSalonBySlug: (slug: string) => (globalThis.__mockSalons ||= []).find(s => s.slug === slug) || null,
+  updateSalon: (id: string, patch: { name?: string; slug?: string | null; city?: string | null }) => {
+    const list = (globalThis.__mockSalons ||= []);
+    if (patch.slug && list.some(s => s.slug === patch.slug && s.id !== id)) throw new Error('Esse endereço já é de outro salão. Escolha outro.');
+    const s = list.find(x => x.id === id);
+    if (!s) throw new Error('Salão não encontrado.');
+    Object.assign(s, patch, { updated_at: new Date().toISOString() });
+    return s;
+  },
+  getSalonInvites: (filter: { salonId?: string; professionalId?: string }) => (globalThis.__mockSalonInvites ||= [])
+    .filter(i => i.status === 'pending'
+      && (!filter.salonId || i.salon_id === filter.salonId)
+      && (!filter.professionalId || i.professional_id === filter.professionalId)),
+  createSalonInvite: (data: { salon_id: string; professional_id: string; share_percent: number | null; invited_by_name: string | null }) => {
+    const list = (globalThis.__mockSalonInvites ||= []);
+    if (list.some(i => i.status === 'pending' && i.salon_id === data.salon_id && i.professional_id === data.professional_id)) {
+      throw new Error('Essa profissional já tem um convite do seu salão esperando resposta.');
+    }
+    const inv: SalonInvite = { id: 'inv_' + Math.random().toString(36).slice(2, 10), ...data, status: 'pending', created_at: new Date().toISOString(), responded_at: null };
+    list.push(inv);
+    return inv;
+  },
+  respondSalonInvite: (id: string, status: 'accepted' | 'declined' | 'cancelled') => {
+    const inv = (globalThis.__mockSalonInvites ||= []).find(i => i.id === id && i.status === 'pending');
+    if (!inv) return null;
+    inv.status = status;
+    inv.responded_at = new Date().toISOString();
+    return inv;
   },
 
   getPushSubscriptionsByProfessional: (profId: string) => mockData.pushSubscriptions.filter(s => s.professional_id === profId),

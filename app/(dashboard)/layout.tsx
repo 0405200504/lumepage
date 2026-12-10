@@ -6,6 +6,8 @@ import { Sidebar } from '@/components/layout/Sidebar';
 import { Header } from '@/components/layout/Header';
 import { RouteTransition } from '@/components/layout/RouteTransition';
 import { ActingBanner } from '@/components/salon/ActingBanner';
+import { SalonInviteBanner, type InviteView } from '@/components/salon/SalonInviteBanner';
+import { managedSalonId } from '@/lib/salon/access';
 import { ImpersonationBanner } from '@/components/admin/ImpersonationBanner';
 import { AdminNotices } from '@/components/dashboard/AdminNotices';
 import { AIAgentChat } from '@/components/ai/AIAgentChat';
@@ -83,6 +85,18 @@ export default async function DashboardLayout({
   // Sem negócio e sem WhatsApp o painel não tem o que mostrar — completa antes.
   if (precisaBoasVindas) redirect('/bem-vinda');
 
+  // Salão: "Meu salão" no menu da dona/gerente, e convites para a profissional
+  // (só no painel DELA; não quando a dona está com o painel de alguém aberto).
+  const salonManager = !session.acting && !!(await managedSalonId(session));
+  const salonInvites: InviteView[] = [];
+  if (!session.acting && !session.impersonated_by && session.professional_id) {
+    const invites = await dbService.getSalonInvites({ professionalId: session.professional_id }).catch(() => []);
+    for (const inv of invites) {
+      const salon = await dbService.getSalonById(inv.salon_id).catch(() => null);
+      if (salon) salonInvites.push({ id: inv.id, salonName: salon.name, invitedBy: inv.invited_by_name, sharePercent: inv.share_percent });
+    }
+  }
+
   return (
     <div className="flex min-h-screen bg-bg">
       {/* Cortina de abertura: só na primeira entrada de cada sessão, e some
@@ -105,6 +119,7 @@ export default async function DashboardLayout({
         brandName={brandName || session.name}
         slug={slug}
         avatarUrl={avatarUrl}
+        salonManager={salonManager}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -117,13 +132,15 @@ export default async function DashboardLayout({
             expiresAt={session.exp}
           />
         )}
-        {session.is_salon_manager && <ActingBanner brandName={brandName || 'profissional'} />}
+        {session.acting && <ActingBanner brandName={brandName || 'profissional'} />}
         <Header
           userName={session.name}
           userEmail={session.email}
           avatarUrl={avatarUrl}
           role="professional"
         />
+
+        {salonInvites.length > 0 && <SalonInviteBanner invites={salonInvites} />}
 
         {/* Avisos publicados pelo admin em /admin/broadcast */}
         <AdminNotices professionalId={session.professional_id ?? ''} subscriptionStatus={subscriptionStatus} />

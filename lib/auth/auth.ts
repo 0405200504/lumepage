@@ -171,7 +171,7 @@ export const authService = {
    * resolvemos/criamos a profissional e montamos o MESMO cookie assinado do login
    * por senha. Conta nova via Google já nasce com o trial de 7 dias (default do banco).
    */
-  loginWithGoogle: async (accessToken: string): Promise<{ success: boolean; error?: string; role?: string; needsOnboarding?: boolean }> => {
+  loginWithGoogle: async (accessToken: string): Promise<{ success: boolean; error?: string; role?: string; needsOnboarding?: boolean; salonOnly?: boolean }> => {
     if (!isSupabaseConfigured) return { success: false, error: 'Login indisponível no momento.' };
     const admin = getSupabaseAdmin();
     if (!admin) return { success: false, error: 'Serviço de login indisponível.' };
@@ -193,7 +193,10 @@ export const authService = {
       // 3. Resolve a profissional vinculada (existente ou cria uma nova).
       let professionalId = profile?.professional_id ?? null;
       let criouAgora = false;
-      if (!professionalId) {
+      // Gerente de salão sem agenda própria: entra como gerente. Antes, o login
+      // com Google criava uma profissional "fantasma" no e-mail dela.
+      const soGerente = !!profile?.is_salon_manager && !professionalId;
+      if (!professionalId && !soGerente) {
         const { data: existing } = await admin
           .from('professionals')
           .select('id')
@@ -227,6 +230,11 @@ export const authService = {
           .single();
         if (insErr || !created) return { success: false, error: 'Falha ao criar o perfil de acesso.' };
         profile = created;
+      } else if (soGerente) {
+        if (profile.auth_user_id !== user.id) {
+          const { data: updated } = await admin.from('profiles').update({ auth_user_id: user.id }).eq('id', profile.id).select().single();
+          if (updated) profile = updated;
+        }
       } else if (profile.professional_id !== professionalId || profile.auth_user_id !== user.id) {
         const { data: updated } = await admin
           .from('profiles')
@@ -261,7 +269,7 @@ export const authService = {
         ? (criouAgora || await precisaOnboarding(professionalId))
         : false;
 
-      return { success: true, role: profile.role, needsOnboarding };
+      return { success: true, role: profile.role, needsOnboarding, salonOnly: soGerente };
     } catch (e: any) {
       return { success: false, error: e.message || 'Erro ao entrar com Google.' };
     }

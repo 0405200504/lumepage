@@ -1,6 +1,7 @@
 import React from 'react';
 import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
+import { loadRepasseContext } from '@/lib/repasse-context';
 import { FinancePanel } from '@/components/dashboard/FinancePanel';
 
 export const metadata = {
@@ -12,13 +13,14 @@ export default async function FinancePage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [transactions, appointments, fixedExpenses, services, productSales, settings] = await Promise.all([
+  const [transactions, appointments, fixedExpenses, services, productSales, settings, repasse] = await Promise.all([
     dbService.getTransactionsByProfessional(professionalId),
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getFixedExpensesByProfessional(professionalId),
     dbService.getServicesByProfessional(professionalId),
     dbService.getProductSalesByProfessional(professionalId).catch(() => []),
     dbService.getSettingsByProfessional(professionalId).catch(() => null),
+    loadRepasseContext(professionalId),
   ]);
 
   return (
@@ -31,6 +33,7 @@ export default async function FinancePage() {
         services={services}
         productSales={productSales}
         paymentFees={settings?.payment_fees ?? null}
+        repasse={repasse}
       />
     </div>
   );

@@ -1,7 +1,7 @@
 'use server';
 
-import { authService } from '@/lib/auth/auth';
 import { dbService } from '@/lib/supabase/db';
+import { getPanelSession } from '@/lib/auth/panel-session';
 import {
   findUazapiChats, findUazapiMessages, markUazapiChatRead, sendWhatsAppText, sendUazapiMedia,
   requestUazapiHistorySync, getUazapiChatAvatar, type InboxMessage,
@@ -25,7 +25,7 @@ const THIRTY_DAYS_MS = 30 * 86_400_000;
  */
 async function getCreds(mutating = false): Promise<{ url: string; token: string; pid: string } | null> {
   try {
-    const session = await authService.getCurrentUser('pro');
+    const session = await getPanelSession();
     if (!session?.professional_id) return null;
     if (mutating && session.impersonated_by && session.readonly) return null;
 

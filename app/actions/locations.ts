@@ -5,6 +5,7 @@ import { dbService } from '@/lib/supabase/db';
 import { authorizeProfessional } from '@/lib/auth/authorize-professional';
 import { isDemo } from '@/lib/demo';
 import { activeLocations } from '@/lib/locations/places';
+import { sanitizeRepasse } from '@/lib/repasse';
 import type { ProfessionalLocation } from '@/types/database';
 
 /**
@@ -19,6 +20,8 @@ export interface LocationInput {
   city?: string | null;
   state?: string | null;
   note?: string | null;
+  /** % do atendimento que fica com o espaço. Ausente = não mexe no que está salvo. */
+  repassePercent?: number | string | null;
 }
 
 const clean = (v: string | null | undefined, max: number) => {
@@ -30,6 +33,8 @@ function revalidateEverywhere() {
   revalidatePath('/dashboard/availability');
   revalidatePath('/dashboard/agenda');
   revalidatePath('/dashboard/site');
+  // O repasse de cada local entra no financeiro.
+  revalidatePath('/dashboard/finance');
   // A página pública e o agendamento leem os locais ao abrir.
   revalidatePath('/[slug]', 'page');
   revalidatePath('/agendar/[slug]', 'page');
@@ -53,6 +58,7 @@ export async function saveLocationAction(professionalId: string, input: Location
       city: clean(input.city, 80),
       state: clean(input.state, 2)?.toUpperCase() ?? null,
       note: clean(input.note, 160),
+      ...(input.repassePercent !== undefined && { repasse_percent: sanitizeRepasse(input.repassePercent) }),
     };
     if (!row.address && !row.city) return { success: false as const, error: 'Informe ao menos a cidade, para a cliente saber onde é.' };
 
@@ -64,8 +70,12 @@ export async function saveLocationAction(professionalId: string, input: Location
     } else {
       let position = existing.length;
       if (existing.length === 0) {
-        // Primeiro local extra: o endereço de hoje vira o principal.
-        const prof = await dbService.getProfessionalById(professionalId);
+        // Primeiro local extra: o endereço de hoje vira o principal, e leva o
+        // repasse que ela tinha na conta (era o do lugar único).
+        const [prof, settings] = await Promise.all([
+          dbService.getProfessionalById(professionalId),
+          dbService.getSettingsByProfessional(professionalId).catch(() => null),
+        ]);
         await dbService.upsertLocation({
           professional_id: professionalId,
           name: clean(prof?.city, 60) || 'Principal',
@@ -73,6 +83,7 @@ export async function saveLocationAction(professionalId: string, input: Location
           city: clean(prof?.city, 80),
           state: clean(prof?.state, 2)?.toUpperCase() ?? null,
           note: null,
+          repasse_percent: sanitizeRepasse(settings?.repasse_percent),
           position: 0,
           is_active: true,
         });
@@ -119,6 +130,8 @@ export async function deleteLocationAction(professionalId: string, id: string) {
         city: only.city,
         state: only.state,
       });
+      // Voltou a ser um lugar só: o repasse do que sobrou passa a ser o da conta.
+      await dbService.upsertSettings({ professional_id: professionalId, repasse_percent: sanitizeRepasse(only.repasse_percent) });
       await dbService.deleteLocation(only.id, professionalId);
     }
 
@@ -126,5 +139,27 @@ export async function deleteLocationAction(professionalId: string, id: string) {
     return { success: true as const, locations: await dbService.getLocationsByProfessional(professionalId) };
   } catch (e: unknown) {
     return { success: false as const, error: e instanceof Error ? e.message : 'Não foi possível remover o local.' };
+  }
+}
+
+/**
+ * Repasse de quem atende num lugar só (sem lista de locais). Com vários
+ * locais, o repasse é o de cada local e é salvo junto com ele.
+ */
+export async function updateAccountRepasseAction(professionalId: string, percent: number | string) {
+  try {
+    const value = sanitizeRepasse(percent);
+    if (isDemo(professionalId)) return { success: true as const, percent: value };
+    if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
+    const saved = await dbService.upsertSettings({ professional_id: professionalId, repasse_percent: value });
+    // Coluna opcional (v55): se não existir, o salvamento não acusa erro — confere aqui.
+    if (sanitizeRepasse(saved.repasse_percent) !== value) {
+      return { success: false as const, error: 'Não foi possível salvar o repasse agora. Tente de novo em instantes.' };
+    }
+    revalidatePath('/dashboard/availability');
+    revalidatePath('/dashboard/finance');
+    return { success: true as const, percent: value };
+  } catch (e: unknown) {
+    return { success: false as const, error: e instanceof Error ? e.message : 'Não foi possível salvar o repasse.' };
   }
 }

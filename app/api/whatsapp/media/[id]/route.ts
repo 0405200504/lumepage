@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { authService } from '@/lib/auth/auth';
 import { dbService } from '@/lib/supabase/db';
 import { resolveInboxMedia } from '@/lib/whatsapp/inbox-media';
 import type { InboxKind } from '@/lib/whatsapp/inbox-shared';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 /**
  * Serve a mídia de uma mensagem do WhatsApp para a caixa de entrada.
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const { id } = await ctx.params;
   if (!id) return NextResponse.json({ error: 'Mensagem inválida.' }, { status: 400 });
 
-  const session = await authService.getCurrentUser('pro').catch(() => null);
+  const session = await getPanelSession().catch(() => null);
   if (!session?.professional_id) return NextResponse.json({ error: 'Não autenticado.' }, { status: 401 });
 
   const settings = await dbService.getWhatsAppSettings(session.professional_id).catch(() => null);

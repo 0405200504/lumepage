@@ -7,13 +7,31 @@ export type ConfirmationMode = 'manual' | 'automatic';
 export interface Salon {
   id: string;
   name: string;
+  /** Endereço da página pública do salão: /salao/<slug> (migração v55). */
+  slug?: string | null;
+  city?: string | null;
   created_at: string;
+  updated_at?: string | null;
+}
+
+/** Convite da dona do salão para quem já usa a Lume (migração v55). */
+export interface SalonInvite {
+  id: string;
+  salon_id: string;
+  professional_id: string;
+  share_percent: number | null;
+  invited_by_name: string | null;
+  status: 'pending' | 'accepted' | 'declined' | 'cancelled';
+  created_at: string;
+  responded_at: string | null;
 }
 
 export interface Professional {
   id: string;
   owner_user_id: string | null;
   salon_id?: string | null; // salão a que pertence (requer migração v6)
+  /** % de cada atendimento que fica com o salão, definido pela dona (migração v55). */
+  salon_share_percent?: number | null;
   name: string;
   brand_name: string;
   slug: string;
@@ -162,6 +180,8 @@ export interface ProfessionalLocation {
   city: string | null;
   state: string | null;
   note: string | null;
+  /** % do atendimento que ela repassa a este espaço (migração v55). NULL/0 = nada. */
+  repasse_percent?: number | null;
   position: number;
   is_active: boolean;
   created_at: string;
@@ -199,6 +219,8 @@ export interface Setting {
   public_slots_limit?: number; // 0/undefined = mostrar todos; N = mostrar até N horários por dia na página pública (requer migração v7)
   /** Taxas da maquininha em %, por forma de pagamento (lib/payment.ts) — requer migração v54. */
   payment_fees?: { pix?: number; debito?: number; credito?: number; parcelado?: number } | null;
+  /** % repassado ao espaço, para quem atende num lugar só (migração v55). Com vários locais, vale o de cada local. */
+  repasse_percent?: number | null;
   created_at: string;
   updated_at: string;
 }

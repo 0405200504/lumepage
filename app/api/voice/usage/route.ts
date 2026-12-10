@@ -1,9 +1,9 @@
-import { authService } from '@/lib/auth/auth';
 import { rateLimit } from '@/lib/rate-limit';
 import { getSupabaseAdmin } from '@/lib/supabase/client';
 import { VOICE_MODEL } from '@/lib/assistant/voice';
 import { BUDGET_MICROS, BudgetUnavailable, BUDGET_REACHED_MSG, realtimeCostMicros } from '@/lib/assistant/budget';
 import { finishVoiceCall, getOwnVoiceCall } from '@/lib/assistant/voice-calls';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 /**
  * O app informa o consumo de CADA resposta da voz (o `usage` que a OpenAI
@@ -12,7 +12,7 @@ import { finishVoiceCall, getOwnVoiceCall } from '@/lib/assistant/voice-calls';
  * na OpenAI e manda o app parar.
  */
 export async function POST(req: Request) {
-  const session = await authService.getCurrentUser();
+  const session = await getPanelSession();
   if (!session?.professional_id) return Response.json({ error: 'Não autorizado.' }, { status: 401 });
   const professionalId = session.professional_id;
 

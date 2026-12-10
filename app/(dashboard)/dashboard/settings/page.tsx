@@ -1,6 +1,8 @@
 import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { SettingsForm } from '@/components/dashboard/SettingsForm';
+import { SalonSettingsCard } from '@/components/salon/SalonSettingsCard';
+import { managedSalonId } from '@/lib/salon/access';
 
 export const metadata = {
   title: 'Configurações | Lume',
@@ -31,12 +33,27 @@ export default async function DashboardSettingsPage({ searchParams }: PageProps)
     );
   }
 
+  // O cartão do salão é da PRÓPRIA profissional: some quando a dona está com
+  // o painel dela aberto e na sessão de suporte do admin.
+  const ownView = !session.acting && !session.impersonated_by;
+  const salon = ownView && professional.salon_id ? await dbService.getSalonById(professional.salon_id).catch(() => null) : null;
+  const isManager = ownView && !!(await managedSalonId(session));
+
   return (
-    <SettingsForm
-      professional={professional}
-      settings={settings}
-      googleConnection={googleConnection}
-      googleStatus={googleStatus ?? null}
-    />
+    <>
+      <SettingsForm
+        professional={professional}
+        settings={settings}
+        googleConnection={googleConnection}
+        googleStatus={googleStatus ?? null}
+      />
+      {ownView && (
+        <SalonSettingsCard
+          salonName={salon?.name ?? null}
+          isManager={isManager}
+          sharePercent={professional.salon_share_percent ?? null}
+        />
+      )}
+    </>
   );
 }

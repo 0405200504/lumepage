@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  Store,
   CalendarDays, CalendarRange, Clock, Settings, Sparkles, Lock,
   LayoutDashboard, LogOut, ExternalLink, Wallet, NotebookPen, Hourglass,
   MessageCircle, Smartphone, ShoppingBag, Contact, ClipboardList, Globe,
@@ -28,6 +29,8 @@ interface SidebarProps {
   brandName?: string;
   slug?: string;
   avatarUrl?: string | null;
+  /** Dona/gerente de salão: o menu ganha "Meu salão". */
+  salonManager?: boolean;
 }
 
 type NavLink = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
@@ -130,11 +133,12 @@ const NavBody: React.FC<{
   pathname: string;
   showLabel: boolean;
   onNavigate?: () => void;
-}> = ({ pathname, showLabel, onNavigate }) => {
+  groups: typeof GROUPS;
+}> = ({ pathname, showLabel, onNavigate, groups }) => {
   if (!showLabel) {
     return (
       <nav className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-none w-full px-2 py-2 flex flex-col items-center" aria-label="Navegação principal">
-        {GROUPS.map((group, gi) => (
+        {groups.map((group, gi) => (
           <React.Fragment key={group.title}>
             {gi > 0 && <span className="my-1.5 h-px w-6 bg-white/15 shrink-0" aria-hidden />}
             <div className="flex flex-col items-center gap-1">
@@ -156,7 +160,7 @@ const NavBody: React.FC<{
 
   return (
     <nav className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-none w-full px-3 py-3 space-y-5" aria-label="Navegação principal">
-      {GROUPS.map((group) => (
+      {groups.map((group) => (
         <div key={group.title}>
           <p className="text-micro font-bold uppercase tracking-[0.07em] text-white/50 px-3 mb-1.5">
             {group.title}
@@ -255,8 +259,12 @@ function isActiveHref(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + '/');
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, avatarUrl }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, avatarUrl, salonManager }) => {
   const pathname = usePathname();
+  // Dona/gerente de salão: "Meu salão" abre o grupo "Seu negócio".
+  const groups = React.useMemo(() => !salonManager ? GROUPS : GROUPS.map(g => g.title !== 'Seu negócio' ? g : {
+    ...g, links: [{ href: '/salon', label: 'Meu salão', icon: Store }, ...g.links],
+  }), [salonManager]);
   const router = useRouter();
   const { success, error } = useToast();
 
@@ -341,7 +349,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, a
             </Link>
           </div>
 
-          <NavBody
+          <NavBody groups={groups}
             pathname={pathname}
             showLabel={expanded}
           />
@@ -368,7 +376,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, a
                 </button>
               </div>
             </div>
-            <NavBody pathname={pathname} showLabel onNavigate={() => setDrawerOpen(false)} />
+            <NavBody groups={groups} pathname={pathname} showLabel onNavigate={() => setDrawerOpen(false)} />
 
             {/* ⚠️ A DIVISÓRIA aqui não é enfeite.
                 A lista de destinos ROLA (dezoito itens não cabem em nenhuma

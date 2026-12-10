@@ -1,10 +1,10 @@
 import { redirect } from 'next/navigation';
-import { cookies } from 'next/headers';
 import { authService, SessionData, SessionScope } from './auth';
 import { requireAdminPage } from './require-admin';
-import { dbService } from '@/lib/supabase/db';
+import { managedSalonId, withActing } from '@/lib/salon/access';
 
-export const ACTING_COOKIE = 'lume_acting';
+// O cookie de "abrir o painel" de alguém da equipe mora em lib/salon/access.ts.
+export { ACTING_COOKIE } from '@/lib/salon/access';
 
 /**
  * Garante que o usuário esteja logado.
@@ -22,10 +22,13 @@ export async function requireAuth(scope?: SessionScope): Promise<SessionData> {
 }
 
 /**
- * Garante que o usuário logado seja um profissional — OU um gerente de salão
- * "atuando como" uma profissional do seu salão (acting-as).
+ * Garante que o usuário logado seja um profissional — OU a dona/gerente de um
+ * salão "abrindo o painel" de alguém da equipe (ver lib/salon/access.ts).
+ *
+ * A dona que também atende tem a própria agenda: sem "abrir" ninguém, ela cai
+ * no painel dela. A gerente que só administra (sem agenda) vai para /salon.
  */
-export async function requireProfessional(): Promise<SessionData> {
+export async function requireProfessional(): Promise<SessionData & { acting?: boolean; own_professional_id?: string | null }> {
   // Escopo 'pro': o painel da profissional nunca herda a sessão de admin.
   const session = await requireAuth('pro');
 
@@ -33,35 +36,25 @@ export async function requireProfessional(): Promise<SessionData> {
     redirect('/admin');
   }
 
-  // Gerente de salão: precisa estar "atuando como" uma profissional do seu salão
-  if (session.is_salon_manager) {
-    const cookieStore = await cookies();
-    const acting = cookieStore.get(ACTING_COOKIE)?.value;
-    if (!acting) redirect('/salon');
-    const prof = await dbService.getProfessionalById(acting);
-    if (!prof || (prof.salon_id ?? null) !== (session.salon_id ?? null)) {
-      redirect('/salon');
-    }
-    return { ...session, professional_id: acting };
-  }
+  const panel = await withActing(session);
+  if (panel.professional_id) return panel;
 
-  if (!session.professional_id) {
-    redirect('/login?error=no_professional_profile');
-  }
-
-  return session;
+  if (await managedSalonId(session)) redirect('/salon');
+  redirect('/login?error=no_professional_profile');
 }
 
 /**
- * Garante que o usuário logado seja um GERENTE DE SALÃO.
+ * Garante que o usuário logado seja DONA/GERENTE de um salão (papel lido do
+ * banco, não do cookie). Devolve a sessão e o id do salão.
  */
-export async function requireSalonManager(): Promise<SessionData> {
+export async function requireSalonManager(): Promise<SessionData & { salon_id: string }> {
   const session = await requireAuth('pro');
   if (session.role === 'super_admin') redirect('/admin');
-  if (!session.is_salon_manager) {
+  const salonId = await managedSalonId(session);
+  if (!salonId) {
     redirect(session.professional_id ? '/dashboard' : '/login');
   }
-  return session;
+  return { ...session, salon_id: salonId, is_salon_manager: true };
 }
 
 /**

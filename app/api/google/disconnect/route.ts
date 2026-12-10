@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { authService } from '@/lib/auth/auth';
 import { disconnect } from '@/lib/google/calendar';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 /**
  * POST /api/google/disconnect
@@ -8,7 +8,7 @@ import { disconnect } from '@/lib/google/calendar';
  */
 export async function POST() {
   try {
-    const session = await authService.getCurrentUser();
+    const session = await getPanelSession();
     if (!session?.professional_id) {
       return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 });
     }

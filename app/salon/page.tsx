@@ -1,27 +1,42 @@
 import React from 'react';
-import { requireSalonManager } from '@/lib/auth/session';
+import { redirect } from 'next/navigation';
+import { requireAuth } from '@/lib/auth/session';
+import { managedSalonId } from '@/lib/salon/access';
+import { loadSalonPanel } from '@/lib/salon/panel-data';
 import { dbService } from '@/lib/supabase/db';
-import { professionalMetrics } from '@/lib/admin';
+import { appUrl } from '@/lib/mail-templates';
 import { SalonPanel } from '@/components/salon/SalonPanel';
+import { CreateSalon } from '@/components/salon/CreateSalon';
 
-export const metadata = { title: 'Painel do Grupo | Lume' };
+export const metadata = { title: 'Meu salão | Lume' };
 
+/**
+ * /salon — o painel da dona/gerente do salão.
+ * Quem atende sozinha e ainda não tem salão vê aqui o convite para montar o
+ * dela. Quem é da equipe (sem ser gerente) volta para o próprio painel.
+ */
 export default async function SalonHomePage() {
-  const session = await requireSalonManager();
-  const salonId = session.salon_id || '';
+  const session = await requireAuth('pro');
+  if (session.role === 'super_admin') redirect('/admin');
 
-  const salon = salonId ? await dbService.getSalonById(salonId) : null;
-  const allPros = await dbService.getProfessionals();
-  const pros = allPros.filter(p => (p.salon_id ?? null) === (salonId || null));
-  const appointments = await dbService.getAllAppointments();
-  const clients = await dbService.getAllClients();
-  const metrics = professionalMetrics(pros, appointments, clients);
+  const salonId = await managedSalonId(session);
+  if (!salonId) {
+    const prof = session.professional_id ? await dbService.getProfessionalById(session.professional_id).catch(() => null) : null;
+    if (prof && !prof.salon_id && !session.impersonated_by) {
+      return <CreateSalon name={session.name} city={prof.city ?? ''} brandName={prof.brand_name || prof.name} />;
+    }
+    redirect(session.professional_id ? '/dashboard' : '/login');
+  }
+
+  const data = await loadSalonPanel(salonId, { profileId: session.profile_id, professionalId: session.professional_id });
+  if (!data) redirect(session.professional_id ? '/dashboard' : '/login');
 
   return (
     <SalonPanel
+      data={data}
       managerName={session.name}
-      salonName={salon?.name || 'Seu Grupo'}
-      metrics={metrics}
+      hasOwnAgenda={!!session.professional_id}
+      origin={appUrl()}
     />
   );
 }

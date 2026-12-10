@@ -3,6 +3,7 @@ import { authService } from './auth';
 import { isAdminSession } from './require-admin';
 import { dbService } from '@/lib/supabase/db';
 import { accessBlockFor } from '@/lib/subscription/access-rules';
+import { managesProfessional } from '@/lib/salon/access';
 
 /**
  * A ação está sendo disparada de DENTRO do painel da profissional?
@@ -61,11 +62,9 @@ export async function authorizeProfessional(professionalId: string): Promise<boo
   if (!session) return false;
   if (session.professional_id === professionalId) return !(await accessBlocked(professionalId));
 
-  if (session.is_salon_manager) {
-    const prof = await dbService.getProfessionalById(professionalId);
-    if (!prof || (prof.salon_id ?? null) !== (session.salon_id ?? null)) return false;
-    return accessBlockFor(prof) === null;
-  }
+  // Dona/gerente do salão: só sobre a equipe DELA (papel lido do banco, falha fechada).
+  const managed = await managesProfessional(session, professionalId);
+  if (managed) return accessBlockFor(managed.prof) === null;
 
   return false;
 }

@@ -3,7 +3,7 @@ import { mockDb } from './mockDb';
 import {
   Professional, Profile, Service, AvailabilityRule,
   TimeBlock, Setting, Client, Appointment, AppointmentStatus,
-  Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
+  Transaction, Task, FixedExpense, Salon, SalonInvite, WaitlistEntry, WaitlistStatus,
   WhatsAppSettings, WhatsAppConversation, GoogleCalendarConnection,
   AnamnesisForm, AnamnesisResponse, ExtraDay, Product, ProductSale, ProfessionalLocation
 } from '@/types/database';
@@ -307,6 +307,37 @@ export const dbService = {
     return mockDb.getProfileByEmail(email);
   },
 
+  getProfileById: async (id: string): Promise<Profile | null> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('profiles').select('*').eq('id', id).maybeSingle();
+      if (error) throw error;
+      return data;
+    }
+    return mockDb.getProfileById(id);
+  },
+
+  /** O login de uma profissional (o perfil que aponta para ela). */
+  getProfileByProfessionalId: async (professionalId: string): Promise<Profile | null> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('profiles').select('*').eq('professional_id', professionalId).limit(1).maybeSingle();
+      if (error) throw error;
+      return data;
+    }
+    return mockDb.getProfileByProfessionalId(professionalId);
+  },
+
+  /** Liga/desliga o papel de gerente de um salão num login. */
+  setProfileSalonRole: async (profileId: string, salonId: string | null, isManager: boolean): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb().from('profiles')
+        .update({ salon_id: salonId, is_salon_manager: isManager, updated_at: new Date().toISOString() })
+        .eq('id', profileId);
+      if (error) throw error;
+      return true;
+    }
+    return mockDb.setProfileSalonRole(profileId, salonId, isManager);
+  },
+
   getProfileByAuthUserId: async (uid: string): Promise<Profile | null> => {
     if (isSupabaseConfigured) {
       const { data, error } = await getDb()
@@ -571,12 +602,18 @@ export const dbService = {
 
   upsertLocation: async (data: Partial<ProfessionalLocation> & { professional_id: string; name: string }): Promise<ProfessionalLocation> => {
     if (isSupabaseConfigured) {
-      const row = { ...data, updated_at: new Date().toISOString() };
+      const row: Record<string, unknown> = { ...data, updated_at: new Date().toISOString() };
       // Com id: só atualiza se o local for DESTA profissional (sem upsert cego por id).
-      const q = data.id
-        ? getDb().from('professional_locations').update(row).eq('id', data.id).eq('professional_id', data.professional_id).select().single()
-        : getDb().from('professional_locations').insert(row).select().single();
-      const { data: result, error } = await q;
+      const write = (r: Record<string, unknown>) => data.id
+        ? getDb().from('professional_locations').update(r).eq('id', data.id).eq('professional_id', data.professional_id).select().single()
+        : getDb().from('professional_locations').insert(r).select().single();
+      let { data: result, error } = await write(row);
+      // Repasse depende da v55: sem a coluna, o local é salvo assim mesmo.
+      if (error && 'repasse_percent' in row && isMissingColumn(error)) {
+        console.warn('[locais] coluna repasse_percent ausente — rode supabase/migration_v55_repasse.sql');
+        const { repasse_percent: _drop, ...rest } = row;
+        ({ data: result, error } = await write(rest));
+      }
       if (error) {
         if (isMissingTable(error)) throw new Error(LOCATIONS_MIGRATION_HINT);
         throw error;
@@ -619,7 +656,7 @@ export const dbService = {
       // seu próprio comando best-effort. Assim, se UMA coluna não existir no banco (migração
       // pendente), ela apenas não persiste e avisa no log — sem derrubar o salvamento das
       // demais nem retornar erro para a profissional.
-      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, ...core } = data as Partial<Setting> & { professional_id: string };
+      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, repasse_percent, ...core } = data as Partial<Setting> & { professional_id: string };
       const { data: result, error } = await getDb()
         .from('settings')
         .upsert(core, { onConflict: 'professional_id' })
@@ -635,6 +672,7 @@ export const dbService = {
         { key: 'booking_font', value: booking_font, migration: 'migration_v50_booking_font.sql' },
         { key: 'public_slots_limit', value: public_slots_limit, migration: 'migration_v7.sql' },
         { key: 'payment_fees', value: payment_fees, migration: 'migration_v54_contatos_pagamento.sql' },
+        { key: 'repasse_percent', value: repasse_percent, migration: 'migration_v55_repasse.sql' },
       ];
       for (const { key, value, migration } of optional) {
         if (value === undefined) continue;
@@ -1682,13 +1720,107 @@ export const dbService = {
     return mockDb.createSalon(name);
   },
 
-  setProfessionalSalon: async (professionalId: string, salonId: string | null): Promise<boolean> => {
+  /**
+   * Entra/sai do salão. Sair zera a comissão: ela valia para aquele salão.
+   * Entrar com `share` grava a comissão combinada (v55; best-effort sem a coluna).
+   */
+  setProfessionalSalon: async (professionalId: string, salonId: string | null, share?: number | null): Promise<boolean> => {
     if (isSupabaseConfigured) {
       const { error } = await getDb().from('professionals').update({ salon_id: salonId }).eq('id', professionalId);
       if (error) throw error;
+      const shareValue = salonId ? (share ?? null) : null;
+      if (salonId === null || share !== undefined) {
+        const { error: e2 } = await getDb().from('professionals').update({ salon_share_percent: shareValue }).eq('id', professionalId);
+        if (e2 && !isMissingColumn(e2)) throw e2;
+      }
       return true;
     }
-    return mockDb.setProfessionalSalon(professionalId, salonId);
+    return mockDb.setProfessionalSalon(professionalId, salonId, share);
+  },
+
+  /** Comissão do salão sobre os atendimentos dela (v55). */
+  setProfessionalSalonShare: async (professionalId: string, share: number | null): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb().from('professionals').update({ salon_share_percent: share }).eq('id', professionalId);
+      if (error) {
+        if (isMissingColumn(error)) throw new Error('A comissão do salão ainda não foi ativada. Rode supabase/migration_v55_repasse_e_salao.sql no Supabase.');
+        throw error;
+      }
+      return true;
+    }
+    return mockDb.setProfessionalSalonShare(professionalId, share);
+  },
+
+  /** A equipe do salão (fora da lixeira). */
+  getProfessionalsBySalon: async (salonId: string): Promise<Professional[]> => {
+    if (!salonId) return [];
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('professionals').select('*').eq('salon_id', salonId).is('deleted_at', null).order('name');
+      if (error) throw error;
+      return data || [];
+    }
+    return mockDb.getProfessionalsBySalon(salonId);
+  },
+
+  getSalonBySlug: async (slug: string): Promise<Salon | null> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('salons').select('*').eq('slug', slug).maybeSingle();
+      if (error) { if (isMissingTable(error) || isMissingColumn(error)) return null; throw error; }
+      return data;
+    }
+    return mockDb.getSalonBySlug(slug);
+  },
+
+  updateSalon: async (id: string, patch: { name?: string; slug?: string | null; city?: string | null }): Promise<Salon> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('salons').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id).select().single();
+      if (error) {
+        if (error.code === '23505') throw new Error('Esse endereço já é de outro salão. Escolha outro.');
+        if (isMissingColumn(error)) throw new Error('Rode supabase/migration_v55_repasse_e_salao.sql no Supabase para ativar a página do salão.');
+        throw error;
+      }
+      return data;
+    }
+    return mockDb.updateSalon(id, patch);
+  },
+
+  // Convites do salão (v55)
+  getSalonInvites: async (filter: { salonId?: string; professionalId?: string }): Promise<SalonInvite[]> => {
+    if (isSupabaseConfigured) {
+      let q = getDb().from('salon_invites').select('*').eq('status', 'pending');
+      if (filter.salonId) q = q.eq('salon_id', filter.salonId);
+      if (filter.professionalId) q = q.eq('professional_id', filter.professionalId);
+      const { data, error } = await q.order('created_at', { ascending: false });
+      if (error) { if (isMissingTable(error)) return []; throw error; }
+      return data || [];
+    }
+    return mockDb.getSalonInvites(filter);
+  },
+
+  createSalonInvite: async (data: { salon_id: string; professional_id: string; share_percent: number | null; invited_by_name: string | null }): Promise<SalonInvite> => {
+    if (isSupabaseConfigured) {
+      const { data: row, error } = await getDb().from('salon_invites').insert({ ...data, status: 'pending' }).select().single();
+      if (error) {
+        if (error.code === '23505') throw new Error('Essa profissional já tem um convite do seu salão esperando resposta.');
+        if (isMissingTable(error)) throw new Error('Convites ainda não ativados. Rode supabase/migration_v55_repasse_e_salao.sql no Supabase.');
+        throw error;
+      }
+      return row;
+    }
+    return mockDb.createSalonInvite(data);
+  },
+
+  /** Responde um convite PENDENTE (devolve null se ele já não estava pendente). */
+  respondSalonInvite: async (id: string, status: 'accepted' | 'declined' | 'cancelled'): Promise<SalonInvite | null> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb().from('salon_invites')
+        .update({ status, responded_at: new Date().toISOString() })
+        .eq('id', id).eq('status', 'pending')
+        .select().maybeSingle();
+      if (error) throw error;
+      return data;
+    }
+    return mockDb.respondSalonInvite(id, status);
   },
 
   // Move a profissional para a LIXEIRA (soft-delete): preserva todos os dados e o

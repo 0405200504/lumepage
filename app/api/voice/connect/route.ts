@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { authService } from '@/lib/auth/auth';
 import { rateLimit } from '@/lib/rate-limit';
 import { getSupabaseAdmin } from '@/lib/supabase/client';
 import { buildAssistantContext, buildAssistantTools } from '@/lib/assistant/agent';
@@ -11,6 +10,7 @@ import {
 import { hangupRealtimeCall, sweepExpiredVoiceCalls } from '@/lib/assistant/voice-calls';
 import { accessBlockForProfessional } from '@/lib/subscription/access';
 import { ACCESS_BLOCK_MESSAGE } from '@/lib/subscription/access-rules';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 /**
  * Abre uma conversa por voz.
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     return Response.json({ error: 'A conversa por voz está indisponível: chave da IA não configurada.' }, { status: 503 });
   }
 
-  const session = await authService.getCurrentUser();
+  const session = await getPanelSession();
   if (!session?.professional_id) {
     return Response.json({ error: 'Não autorizado.' }, { status: 401 });
   }

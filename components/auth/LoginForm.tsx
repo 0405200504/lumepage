@@ -96,7 +96,9 @@ export function LoginForm({ email, onEmailChange, onSwitch }: AuthPanelProps) {
         if (res.profile.role === 'super_admin') {
           success('Bem-vinda de volta!', `Olá, ${res.profile.name}. Acessando painel...`);
           router.push('/admin');
-        } else if (res.profile.is_salon_manager) {
+        } else if (res.profile.is_salon_manager && !res.profile.professional_id) {
+          // Gerente sem agenda própria. A dona que também atende entra no painel dela
+          // (o menu tem "Meu salão").
           success('Bem-vinda de volta!', `Olá, ${res.profile.name}. Acessando painel...`);
           router.push('/salon');
         } else {

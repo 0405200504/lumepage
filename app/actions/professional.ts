@@ -20,6 +20,8 @@ import { normalizeWhatsapp } from '@/lib/whatsapp';
 import { validateSlug } from '@/lib/site/slug';
 import { normalizeBookingFont } from '@/lib/booking/fonts';
 import { locationIdForBooking } from '@/lib/locations/server';
+import { getPanelSession } from '@/lib/auth/panel-session';
+import { isAdminSession } from '@/lib/auth/require-admin';
 
 /**
  * Valida se a sessão atual é do profissional dono da informação ou do Super Admin.
@@ -67,6 +69,18 @@ export async function marcarTourConcluidoAction(professionalId: string) {
   }
 }
 
+/** O que a própria profissional (ou a dona do salão) pode editar no cadastro. */
+const EDITABLE_FIELDS = [
+  'name', 'brand_name', 'email', 'whatsapp', 'instagram', 'logo_url', 'profile_image_url',
+  'primary_color', 'secondary_color', 'address', 'city', 'state', 'description', 'public_bio',
+] as const satisfies readonly (keyof Professional)[];
+
+function pickEditable(data: Partial<Professional>): Partial<Professional> {
+  const out: Record<string, unknown> = {};
+  for (const k of EDITABLE_FIELDS) if (k in data) out[k] = data[k];
+  return out as Partial<Professional>;
+}
+
 // 1. Atualizar Cadastro do Profissional
 export async function updateProfessionalAction(professionalId: string, data: Partial<Professional>) {
   try {
@@ -75,8 +89,14 @@ export async function updateProfessionalAction(professionalId: string, data: Par
       return { success: false, error: 'Não autorizado.' };
     }
 
+    // Só o admin mexe em situação, assinatura e salão. Antes, esta action
+    // gravava o que viesse do navegador: dava para a conta se liberar do
+    // paywall, entrar num salão alheio ou sair do salão sem a dona saber.
+    const admin = await isAdminSession();
+    const safe: Partial<Professional> = admin ? { ...data } : pickEditable(data);
+
     const result = await dbService.upsertProfessional({
-      ...data,
+      ...safe,
       id: professionalId
     });
 
@@ -671,7 +691,8 @@ export async function completeOnboardingAction(data: {
   whatsapp: string;
   slug: string;
 }) {
-  const session = await authService.getCurrentUser('pro');
+  // getPanelSession: a dona do salão pode concluir o cadastro de quem ela criou.
+  const session = await getPanelSession();
   const professionalId = session?.professional_id;
   if (!professionalId) return { success: false, error: 'Sessão expirada. Entre de novo.' };
   if (isDemo(professionalId)) return { success: true, slug: data.slug };

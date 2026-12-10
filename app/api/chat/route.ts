@@ -1,10 +1,10 @@
 import { openai } from '@ai-sdk/openai';
 import { streamText } from 'ai';
-import { authService } from '@/lib/auth/auth';
 import { buildAssistantContext, buildAssistantTools } from '@/lib/assistant/agent';
 import { BudgetUnavailable, BUDGET_REACHED_MSG, addAiCost, chatCostMicros, remainingMicros } from '@/lib/assistant/budget';
 import { accessBlockForProfessional } from '@/lib/subscription/access';
 import { ACCESS_BLOCK_MESSAGE } from '@/lib/subscription/access-rules';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 // Permite tempo de resposta maior para funções complexas
 export const maxDuration = 30;
@@ -18,7 +18,7 @@ export async function POST(req: Request) {
     }
 
     // 1. Obter a sessão e o ID da profissional autenticada
-    const session = await authService.getCurrentUser();
+    const session = await getPanelSession();
     if (!session || !session.professional_id) {
       return new Response('Não autorizado', { status: 401 });
     }

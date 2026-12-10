@@ -6,7 +6,7 @@ import { Transaction, Appointment, TransactionType, FixedExpense, ProductSale, S
 import {
   ArrowDownLeft, ArrowUpRight, Plus, Trash2, X,
   Receipt, Wallet, TrendingUp, Calendar, Search, SlidersHorizontal,
-  CreditCard, PieChart, Repeat, AlertCircle, Clock4, CheckCircle2, ChevronRight as ChevronRightIcon
+  CreditCard, Store, PieChart, Repeat, AlertCircle, Clock4, CheckCircle2, ChevronRight as ChevronRightIcon
 } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import {
@@ -29,6 +29,11 @@ import {
   Period, periodFor, previousPeriod, periodLabel, periodPhrase, comparisonLabel, periodSlug,
   rangeLabel, addDays, isoOf,
 } from '@/lib/period';
+import {
+  NO_REPASSE, MAX_REPASSE_PERCENT, hasRepasse, repasseItems, repasseSummary, sanitizeRepasse, type RepasseContext,
+} from '@/lib/repasse';
+import { isMultiPlace, activeLocations } from '@/lib/locations/places';
+import { updateAccountRepasseAction } from '@/app/actions/locations';
 import { Segmented } from '../ui/Segmented';
 import { ExportMenu } from '../ui/ExportMenu';
 import { Button } from '../ui/Button';
@@ -50,6 +55,8 @@ interface FinancePanelProps {
   productSales?: ProductSale[];
   /** Taxas da maquininha salvas na conta (settings.payment_fees). */
   paymentFees?: Partial<PaymentFees> | null;
+  /** Repasse ao espaço: locais, semana e o percentual da conta. */
+  repasse?: RepasseContext;
 }
 
 const EXPENSE_CATS = ['Produtos e materiais', 'Aluguel', 'Energia/Água/Internet', 'Marketing', 'Salários/Comissões', 'Impostos', 'Equipamentos', 'Outros'];
@@ -73,7 +80,7 @@ type TabType = 'overview' | 'ledger' | 'payments' | 'receivables' | 'categories'
 type DrillType = null | 'income' | 'expense' | 'profit' | 'receivable';
 
 export const FinancePanel: React.FC<FinancePanelProps> = ({
-  professionalId, transactions, appointments, fixedExpenses, services, productSales = NO_SALES, paymentFees = null
+  professionalId, transactions, appointments, fixedExpenses, services, productSales = NO_SALES, paymentFees = null, repasse = NO_REPASSE
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -97,6 +104,31 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     return Object.fromEntries(FEE_FIELDS.map(({ key }) => [key, f[key] > 0 ? formatPercent(f[key]) : '']));
   });
   const [savingFees, setSavingFees] = useState(false);
+
+  // Repasse ao espaço. Com vários locais, cada local tem o seu (editado em
+  // Disponibilidade); num lugar só, o percentual é da conta e se edita aqui.
+  const multiPlace = isMultiPlace(repasse.locations);
+  const [accountRepasse, setAccountRepasse] = useState(() => sanitizeRepasse(repasse.accountPercent));
+  const [repasseDraft, setRepasseDraft] = useState(() => { const p = sanitizeRepasse(repasse.accountPercent); return p > 0 ? formatPercent(p) : ''; });
+  const [savingRepasse, setSavingRepasse] = useState(false);
+  const repasseCtx = useMemo<RepasseContext>(() => ({ ...repasse, accountPercent: accountRepasse }), [repasse, accountRepasse]);
+  const repasseOn = hasRepasse(repasseCtx);
+  const saveRepasse = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRepasse(true);
+    try {
+      const res = await updateAccountRepasseAction(professionalId, repasseDraft);
+      if (!res.success) { error('Não foi possível salvar', res.error || 'Tente novamente.'); return; }
+      setAccountRepasse(res.percent);
+      setRepasseDraft(res.percent > 0 ? formatPercent(res.percent) : '');
+      success('Repasse salvo', res.percent > 0 ? `O financeiro já separa ${formatPercent(res.percent)}% de cada atendimento para o espaço.` : 'O financeiro não desconta mais repasse.');
+      router.refresh();
+    } catch {
+      error('Erro', 'Não foi possível salvar o repasse.');
+    } finally {
+      setSavingRepasse(false);
+    }
+  };
   const draftFees = useMemo(() => sanitizeFees(feeDraft), [feeDraft]);
   const feesDirty = JSON.stringify(draftFees) !== JSON.stringify(fees);
   const saveFees = async (e: React.FormEvent) => {
@@ -186,9 +218,22 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     })),
   [periodPaid, fees]);
 
+  // Repasse ao espaço: a parte de cada atendimento que fica com o lugar onde
+  // ela atende. Sai como despesa automática, igual à taxa.
+  const periodRepasse = useMemo(() => repasseItems(appointments, byId, repasseCtx, range), [appointments, byId, repasseCtx, range]);
+  const repSummary = useMemo(() => repasseSummary(periodRepasse), [periodRepasse]);
+  const periodRepasseLedger: LedgerItem[] = useMemo(() =>
+    periodRepasse.filter(p => p.repasseCents > 0).map(p => ({
+      id: `rep-${p.id}`, kind: 'expense' as TransactionType, amount_cents: p.repasseCents,
+      category: repasse.salon ? 'Comissão do salão' : 'Repasse ao espaço',
+      description: `${p.placeName} ${formatPercent(p.percent)}% · ${p.description}`,
+      date: p.date, auto: true,
+    })),
+  [periodRepasse, repasse.salon]);
+
   const periodItems = useMemo(
-    () => [...periodAuto, ...periodProducts, ...periodManual, ...periodFixed, ...periodFees].sort((a, b) => b.date.localeCompare(a.date)),
-    [periodAuto, periodProducts, periodManual, periodFixed, periodFees]
+    () => [...periodAuto, ...periodProducts, ...periodManual, ...periodFixed, ...periodFees, ...periodRepasseLedger].sort((a, b) => b.date.localeCompare(a.date)),
+    [periodAuto, periodProducts, periodManual, periodFixed, periodFees, periodRepasseLedger]
   );
 
   // Métricas — as contas fixas entram pela mesma regra do extrato acima.
@@ -197,10 +242,11 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     const fixedTotal = fixedChargesInRange(fixedExpenses, r).reduce((sum, c) => sum + c.fixed.amount_cents, 0);
     const income = m.grossRevenue + m.productRevenue + m.manualIncome;
     const cardFees = paidItems(appointments, byId, productSales, fees, r).reduce((sum, p) => sum + p.feeCents, 0);
-    const expense = m.variableCosts + m.productCosts + m.fixedCosts + fixedTotal + cardFees;
+    const placeShare = repasseItems(appointments, byId, repasseCtx, r).reduce((sum, p) => sum + p.repasseCents, 0);
+    const expense = m.variableCosts + m.productCosts + m.fixedCosts + fixedTotal + cardFees + placeShare;
     const profit = income - expense;
     return { income, expense, profit, margin: income > 0 ? (profit / income) * 100 : 0 };
-  }, [appointments, transactions, fixedExpenses, byId, productSales, fees]);
+  }, [appointments, transactions, fixedExpenses, byId, productSales, fees, repasseCtx]);
 
   const current = useMemo(() => resultFor(range), [resultFor, range]);
   const previous = useMemo(() => resultFor(prevRange), [resultFor, prevRange]);
@@ -236,8 +282,11 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
     const feesAll = paidItems(appointments, byId, productSales, fees)
       .filter(p => { const [y, m] = p.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; })
       .reduce((s, p) => s + p.feeCents, 0);
-    return incomeAll - manualExpenseAll - fixedAll - feesAll;
-  }, [appointments, transactions, fixedExpenses, byId, productSales, fees]);
+    const repasseAll = repasseItems(appointments, byId, repasseCtx)
+      .filter(p => { const [y, m] = p.date.split('-').map(Number); return idxOf(y, m - 1) <= realIdx; })
+      .reduce((s, p) => s + p.repasseCents, 0);
+    return incomeAll - manualExpenseAll - fixedAll - feesAll - repasseAll;
+  }, [appointments, transactions, fixedExpenses, byId, productSales, fees, repasseCtx]);
 
   // Projeção & Pagamentos
   const projection = useMemo(() => projectionForMonth(appointments, byId), [appointments, byId]);
@@ -358,7 +407,7 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
   const tabs = [
     { key: 'overview' as const, label: 'Visão geral' },
     { key: 'ledger' as const, label: 'Extrato' },
-    { key: 'payments' as const, label: 'Pagamentos' },
+    { key: 'payments' as const, label: 'Pagamentos e repasse' },
     { key: 'receivables' as const, label: 'A receber' },
     { key: 'categories' as const, label: 'Categorias' },
     { key: 'fixed' as const, label: 'Contas fixas' },
@@ -589,6 +638,105 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
               <p className="px-5 sm:px-6 py-3 border-t border-line text-caption text-n-500">
                 “Não informado” são recebimentos sem forma de pagamento. Abra o agendamento ou a venda e escolha como foi pago para a taxa entrar na conta.
               </p>
+            )}
+          </div>
+
+          {/* Repasse ao espaço */}
+          <div className="bg-surface rounded-2xl border border-line shadow-xs overflow-hidden">
+            <div className="p-5 sm:p-6 flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-n-100 text-wine-700 flex items-center justify-center shrink-0">
+                <Store className="h-4 w-4" aria-hidden />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-body font-bold text-heading">{repasse.salon ? 'Comissão do salão' : 'Repasse ao espaço'}</h3>
+                <p className="text-caption text-n-500 mt-0.5">
+                  Atende no espaço de outra pessoa e deixa uma porcentagem lá? Informe quanto, e o Lume separa de cada atendimento a parte do espaço e a sua.
+                </p>
+              </div>
+            </div>
+
+            {repasseOn && repSummary.rows.length > 0 && (
+              <>
+                <div className="divide-y divide-n-100 border-t border-line">
+                  {repSummary.rows.map(r => (
+                    <div key={r.placeId} className="flex items-start justify-between gap-3 px-5 sm:px-6 py-3.5">
+                      <div className="min-w-0">
+                        <p className="text-body-sm font-bold text-heading">{r.placeName}</p>
+                        <p className="text-caption text-n-500">
+                          {r.count} {r.count === 1 ? 'atendimento' : 'atendimentos'} · {brl(r.grossCents)} faturados
+                        </p>
+                        <p className="text-caption text-n-500 num">
+                          {r.percent > 0 ? `Repasse de ${formatPercent(r.percent)}%: − ${brl(r.repasseCents)}` : 'Sem repasse neste local'}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="text-micro text-n-500">Fica com você</p>
+                        <p className="text-body-sm font-bold text-heading num">{brl(r.keepCents)}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-3 border-t border-line bg-surface-2">
+                  {([['Faturado', repSummary.gross, 'text-heading'], ['Repasse', repSummary.repasse, repSummary.repasse > 0 ? 'text-danger' : 'text-heading'], ['Fica com você', repSummary.keep, 'text-success']] as const).map(([k, v, tone], i) => (
+                    <div key={k} className={`px-3 sm:px-6 py-3.5 ${i > 0 ? 'border-l border-line' : ''}`}>
+                      <p className="text-micro text-n-500">{k}</p>
+                      <p className={`text-body-sm font-bold num ${tone}`}>{brl(v)}</p>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+            {repasseOn && repSummary.rows.length === 0 && (
+              <p className="border-t border-line px-5 sm:px-6 py-4 text-caption text-n-500">Nenhum atendimento faturado {phrase}.</p>
+            )}
+
+            {repasse.salon ? (
+              <p className="border-t border-line px-5 sm:px-6 py-4 text-caption text-n-600">
+                Você faz parte da equipe do <strong className="text-heading">{repasse.salon.name}</strong>.{' '}
+                {sanitizeRepasse(repasse.salon.percent) > 0
+                  ? <>A comissão do salão é de <strong className="text-heading num">{formatPercent(sanitizeRepasse(repasse.salon.percent))}%</strong> de cada atendimento, definida pela dona do salão.</>
+                  : 'A dona do salão definiu que você fica com 100% dos atendimentos.'}
+              </p>
+            ) : multiPlace ? (
+              <div className="border-t border-line px-5 sm:px-6 py-4">
+                <ul className="space-y-1.5">
+                  {activeLocations(repasse.locations).map(l => (
+                    <li key={l.id} className="flex items-center justify-between gap-3 text-body-sm">
+                      <span className="min-w-0 truncate text-ink">{l.name}</span>
+                      <span className="shrink-0 num font-semibold text-heading">
+                        {sanitizeRepasse(l.repasse_percent) > 0 ? `${formatPercent(sanitizeRepasse(l.repasse_percent))}% para o espaço` : 'Sem repasse'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-3 text-caption text-n-500">
+                  Cada local tem o seu repasse. Para mudar, abra <a href="/dashboard/availability" className="font-semibold text-wine-700 underline underline-offset-2">Disponibilidade</a> e toque no local.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={saveRepasse} className="border-t border-line px-5 sm:px-6 py-4">
+                <label htmlFor="repasse-conta" className="text-caption font-semibold text-ink">Quanto do atendimento fica com o espaço</label>
+                <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                  <div className="relative w-36">
+                    <input
+                      id="repasse-conta"
+                      inputMode="decimal"
+                      value={repasseDraft}
+                      onChange={e => setRepasseDraft(e.target.value.replace(/[^\d.,]/g, '').slice(0, 5))}
+                      placeholder="0"
+                      className="w-full pl-4 pr-9 py-3 bg-n-100 border border-line rounded-xl text-base font-bold text-heading num focus:outline-none focus:border-wine-700 focus:ring-2 focus:ring-wine-700/15 transition-ui"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-body-sm font-bold text-n-500" aria-hidden>%</span>
+                  </div>
+                  <Button type="submit" loading={savingRepasse} disabled={sanitizeRepasse(repasseDraft) === accountRepasse}>Salvar repasse</Button>
+                </div>
+                <p className="mt-2 text-caption text-n-500">
+                  {sanitizeRepasse(repasseDraft) > 0
+                    ? `De cada R$ 100,00 em serviços, ${brl(Math.round(sanitizeRepasse(repasseDraft) * 100))} vão para o espaço e ${brl(Math.round((100 - sanitizeRepasse(repasseDraft)) * 100))} ficam com você.`
+                    : 'Deixe em branco se o espaço é seu ou se você paga um aluguel fixo (esse entra em Contas fixas).'}
+                  {' '}O máximo aceito é {MAX_REPASSE_PERCENT}%. Vale para os serviços, não para os produtos vendidos. Mudar o percentual refaz a conta dos períodos anteriores.
+                </p>
+              </form>
             )}
           </div>
 

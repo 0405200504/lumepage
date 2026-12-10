@@ -1,10 +1,10 @@
 'use server';
 
-import { authService } from '@/lib/auth/auth';
 import { dbService } from '@/lib/supabase/db';
 import { configureUazapiWebhook, checkUazapiStatus, sendWhatsAppText, getUazapiQRCode } from '@/lib/uazapi';
 import { conectarWhatsApp, desconectarWhatsApp, situacaoWhatsApp } from '@/lib/whatsapp/conexao';
 import { normalizeWhatsapp } from '@/lib/whatsapp';
+import { getPanelSession } from '@/lib/auth/panel-session';
 
 /**
  * `mutating: true` recusa a sessão de suporte em modo leitura — o admin entrou para
@@ -12,7 +12,7 @@ import { normalizeWhatsapp } from '@/lib/whatsapp';
  */
 async function getProfessionalId(mutating = true): Promise<string | null> {
   try {
-    const session = await authService.getCurrentUser('pro');
+    const session = await getPanelSession();
     if (mutating && session?.impersonated_by && session.readonly) return null;
     return session?.professional_id ?? null;
   } catch {
