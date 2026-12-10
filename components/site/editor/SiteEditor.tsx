@@ -14,6 +14,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PublicPlace } from '@/lib/locations/places';
 import Link from 'next/link';
 import {
   Palette, LayoutTemplate, UserRound, Type, Sparkles, Images, GitCompareArrows,
@@ -103,6 +104,8 @@ interface SiteEditorProps {
   /** false = a profissional nunca salvou (mostramos o onboarding de modelo). */
   exists: boolean;
   services: PublicService[];
+  /** Locais de atendimento (vários lugares): a prévia mostra como na página. */
+  places?: PublicPlace[];
   appUrl: string;
   /** Conta teste: o editor funciona, mas nada é salvo nem vai ao ar. */
   isDemo?: boolean;
@@ -112,7 +115,7 @@ interface SiteEditorProps {
 
 export function SiteEditor({
   professionalId, initialSlug, initialTemplateId, initialConfig, initialStatus,
-  exists, services, appUrl, isDemo, initialHasUnpublished = false,
+  exists, services, places = [], appUrl, isDemo, initialHasUnpublished = false,
 }: SiteEditorProps) {
   const { success, error: toastError } = useToast();
 
@@ -374,8 +377,8 @@ export function SiteEditor({
   const panelProps: PanelProps = { config, set, professionalId, onError: msg => toastError('Imagem', msg) };
 
   const preview = useMemo(() => (
-    <SiteRenderer slug={slug} templateId={templateId} config={config} services={services} preview />
-  ), [slug, templateId, config, services]);
+    <SiteRenderer slug={slug} templateId={templateId} config={config} services={services} places={places} preview />
+  ), [slug, templateId, config, services, places]);
 
   /**
    * Fim da criação em 3 passos: grava o rascunho e, se pedido, publica. O
@@ -430,6 +433,7 @@ export function SiteEditor({
         status={status}
         publicUrl={publicUrl}
         services={services}
+        places={places}
         professionalId={professionalId}
         isDemo={isDemo}
         saving={saving}

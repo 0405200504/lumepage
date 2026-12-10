@@ -19,7 +19,7 @@ import { Reveal, REVEAL_CSS } from '../Reveal';
 import {
   SiteImage, ImageFallback, Paragraphs, Stars, initials,
   formatPrice, formatDuration, buildNav, SECTION_ANCHOR,
-  whatsappHref, instagramHref, mapsHref,
+  whatsappHref, instagramHref, mapsHref, siteAddresses,
   IconWhatsApp, IconInstagram, IconMapPin, IconClock,
   IconMenu, IconClose, IconChevron,
 } from '../shared';
@@ -173,13 +173,14 @@ const CSS = `
 .t-bronze .fab svg { height: 17px; width: 17px; }
 `;
 
-export default function EditorialBronze({ config, services, sections, onBook, preview }: TemplateProps) {
+export default function EditorialBronze({ config, services, sections, onBook, preview, places }: TemplateProps) {
   const [menu, setMenu] = useState(false);
   const { identity, content } = config;
   const nav = buildNav(sections);
   const wa = whatsappHref(config);
   const ig = instagramHref(config);
   const maps = mapsHref(config);
+  const addresses = siteAddresses(config, places);
   const brandName = identity.studioName || identity.professionalName || 'Meu estúdio';
   const heroImage = content.hero.imageUrl || identity.photoUrl;
   const aboutImage = content.about.imageUrl || identity.photoUrl;
@@ -384,14 +385,14 @@ export default function EditorialBronze({ config, services, sections, onBook, pr
               </Reveal>
               <Reveal delay={90}>
                 <dl className="info-cols">
-                  {(identity.address || identity.city) && (
-                    <div className="info-col">
-                      <IconMapPin /><dt>Endereço</dt>
-                      <dd>{maps
-                        ? <a href={maps} target="_blank" rel="noopener noreferrer">{[identity.address, identity.city].filter(Boolean).join(' — ')}</a>
-                        : [identity.address, identity.city].filter(Boolean).join(' — ')}</dd>
+                  {addresses.map(a => (
+                    <div className="info-col" key={a.key}>
+                      <IconMapPin /><dt>{a.label}</dt>
+                      <dd>{a.href
+                        ? <a href={a.href} target="_blank" rel="noopener noreferrer">{a.text}</a>
+                        : a.text}{a.days && <><br /><small>{a.days}</small></>}</dd>
                     </div>
-                  )}
+                  ))}
                   {content.location.hours && <div className="info-col"><IconClock /><dt>Horário</dt><dd>{content.location.hours}</dd></div>}
                   {wa && (
                     <div className="info-col">

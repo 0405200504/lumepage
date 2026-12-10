@@ -405,7 +405,7 @@ export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPan
   function removeVarRow(index: number) { setVarRows(prev => prev.filter((_, i) => i !== index)); }
 
   const activeAutomations = [autoBookingEnabled, auto5daysEnabled, autoDayBeforeEnabled, autoDayOfEnabled, autoFollowupEnabled].filter(Boolean).length;
-  const builtinVars = ['nome', 'servico', 'data', 'horario', 'profissional', 'preco', 'forma_pagamento'];
+  const builtinVars = ['nome', 'servico', 'data', 'horario', 'profissional', 'preco', 'forma_pagamento', 'local'];
   const customVarNames = varRows.filter(r => r.key.trim()).map(r => r.key.trim());
 
   // O que o cartão de conexão mostra. "scan" é o estado normal de desconectado:
@@ -783,7 +783,10 @@ export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPan
                 ))}
               </div>
               <p className="text-caption text-n-600">
-                Crie variáveis suas com dados do estúdio — como {'{endereco}'} ou {'{instagram}'} — e use em qualquer mensagem.
+                {'{local}'} é onde vai ser o atendimento: o endereço do seu cadastro ou, se você atende em mais de um lugar, o local daquele dia.
+              </p>
+              <p className="text-caption text-n-600">
+                Crie variáveis suas com dados do estúdio — como {'{instagram}'} — e use em qualquer mensagem.
               </p>
 
               {varRows.length > 0 && (

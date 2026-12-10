@@ -9,6 +9,7 @@
 
 import React from 'react';
 import type { SiteConfig, SiteSectionId } from '@/types/site';
+import type { PublicPlace } from '@/lib/locations/places';
 
 // ============================================================================
 // Formatação
@@ -70,6 +71,35 @@ export function instagramHref(config: SiteConfig): string | null {
 export function mapsHref(config: SiteConfig): string | null {
   const q = [config.identity.address, config.identity.city].filter(Boolean).join(', ');
   return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
+}
+
+/** Um endereço da seção "Onde me encontrar". */
+export interface SiteAddress {
+  key: string;
+  /** Rótulo acima do endereço: "Endereço" ou o nome do local. */
+  label: string;
+  text: string;
+  href: string | null;
+  /** "Atende segunda e terça" — só quando há vários locais. */
+  days: string | null;
+}
+
+/**
+ * Os endereços que a página mostra. Um lugar só: o da identidade, como sempre.
+ * Vários locais: um por local, com o nome dele e os dias em que ela está lá.
+ */
+export function siteAddresses(config: SiteConfig, places?: PublicPlace[] | null): SiteAddress[] {
+  if (places && places.length >= 2) {
+    return places.map((p) => ({
+      key: p.id,
+      label: p.name,
+      text: [p.line, p.note].filter(Boolean).join(' · ') || p.name,
+      href: p.mapsUrl,
+      days: p.daysLabel ? `Atende ${p.daysLabel}` : null,
+    }));
+  }
+  const text = [config.identity.address, config.identity.city].filter(Boolean).join(' — ');
+  return text ? [{ key: 'endereco', label: 'Endereço', text, href: mapsHref(config), days: null }] : [];
 }
 
 // ============================================================================

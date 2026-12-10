@@ -8,6 +8,7 @@ import { sendRevenueDigests } from '@/lib/push/digest';
 import { safeEqual } from '@/lib/auth/safe-equal';
 import { rodarRobo } from '@/lib/meta/robo';
 import { claimCronRun, getCronToken, REMINDERS_JOB } from '@/lib/cron/scheduler';
+import { isMultiPlace, placeForMessage, placeOfAppointment } from '@/lib/locations/places';
 
 export const maxDuration = 60;
 
@@ -78,11 +79,24 @@ export async function GET(req: NextRequest) {
     if (!anyEnabled) continue;
 
     try {
-      const [professional, appointments, allServices] = await Promise.all([
+      const [professional, appointments, allServices, locations] = await Promise.all([
         dbService.getProfessionalById(settings.professional_id),
         dbService.getAppointmentsByProfessional(settings.professional_id),
         dbService.getServicesByProfessional(settings.professional_id),
+        dbService.getLocationsByProfessional(settings.professional_id).catch(() => []),
       ]);
+
+      // {local}: o local do atendimento (quem atende em vários lugares) ou o
+      // endereço do cadastro. Dia/regra só são lidos se ela tiver vários locais.
+      const multiPlace = isMultiPlace(locations);
+      const [placeRules, placeExtraDays] = multiPlace
+        ? await Promise.all([
+            dbService.getAvailabilityRulesByProfessional(settings.professional_id),
+            dbService.getExtraDaysByProfessional(settings.professional_id).catch(() => []),
+          ])
+        : [[], []];
+      const apptPlace = (appt: typeof appointments[number]) =>
+        placeForMessage(placeOfAppointment(appt, placeRules, placeExtraDays, locations), professional);
 
       // Resolve TODOS os serviços de um agendamento (multi-serviço) para montar o
       // nome composto ("Serviço A + Serviço B") e o preço TOTAL na mensagem.
@@ -114,6 +128,7 @@ export async function GET(req: NextRequest) {
             profissional: professional?.name || '',
             preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
             forma_pagamento: appt.payment_method || '',
+            local: apptPlace(appt),
           }, settings.custom_variables);
           const ok = await sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, msg);
           if (ok) {
@@ -147,6 +162,7 @@ export async function GET(req: NextRequest) {
               profissional: professional?.name || '',
               preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
               forma_pagamento: appt.payment_method || '',
+            local: apptPlace(appt),
             }, settings.custom_variables);
             const ok = await sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, msg);
             if (ok) {
@@ -181,6 +197,7 @@ export async function GET(req: NextRequest) {
               profissional: professional?.name || '',
               preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
               forma_pagamento: appt.payment_method || '',
+            local: apptPlace(appt),
             }, settings.custom_variables);
             const ok = await sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, msg);
             if (ok) {
@@ -214,6 +231,7 @@ export async function GET(req: NextRequest) {
               profissional: professional?.name || '',
               preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
               forma_pagamento: appt.payment_method || '',
+            local: apptPlace(appt),
             }, settings.custom_variables);
             const ok = await sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, msg);
             if (ok) {

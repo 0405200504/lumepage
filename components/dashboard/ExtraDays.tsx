@@ -3,7 +3,8 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { CalendarPlus, Trash2 } from 'lucide-react';
-import type { AvailabilityRule, ExtraDay } from '@/types/database';
+import type { AvailabilityRule, ExtraDay, ProfessionalLocation } from '@/types/database';
+import { activeLocations, resolveLocation } from '@/lib/locations/places';
 import { suggestedHours, weekdayOfISO } from '@/lib/appointments/day-rule';
 import { openExtraDayAction, closeExtraDayAction } from '@/app/actions/extra-days';
 import { useToast } from '../ui/Toast';
@@ -18,6 +19,8 @@ interface ExtraDaysProps {
   initialExtraDays: ExtraDay[];
   /** Horário da semana: sugere o horário e diz se ela já atende naquele dia. */
   rules: AvailabilityRule[];
+  /** Locais de atendimento: com dois ou mais, o dia extra pergunta onde. */
+  locations?: ProfessionalLocation[];
   /** Data para já abrir a janela preenchida (atalho da Agenda: ?abrir=YYYY-MM-DD). */
   openDate?: string;
 }
@@ -68,9 +71,11 @@ const longDate = (iso: string) =>
  * data. É o que este cartão faz: escolhe o dia, o horário, e pronto — a data
  * aparece para as clientes agendarem e some sozinha depois que passa.
  */
-export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExtraDays, rules, openDate }) => {
+export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExtraDays, rules, locations = [], openDate }) => {
   const router = useRouter();
   const { success, error } = useToast();
+  const places = activeLocations(locations);
+  const multi = places.length >= 2;
 
   // Cópia local para a lista responder na hora; a lista nova do servidor
   // (router.refresh) substitui a cópia.
@@ -101,6 +106,10 @@ export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExt
   const [breakEnd, setBreakEnd] = useState(startHours.breakEnd);
   /** Depois que ela mexe no horário, trocar a data não sobrescreve o que digitou. */
   const [touched, setTouched] = useState(false);
+  const [placeId, setPlaceId] = useState<string>(() => {
+    const weekly = startDate ? rules.find(r => r.weekday === weekdayOfISO(startDate) && r.is_active) : undefined;
+    return resolveLocation(weekly?.location_id, places)?.id ?? '';
+  });
   const [saving, setSaving] = useState(false);
   const [toClose, setToClose] = useState<ExtraDay | null>(null);
 
@@ -111,6 +120,10 @@ export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExt
     setHasBreak(h.hasBreak);
     setBreakStart(h.breakStart);
     setBreakEnd(h.breakEnd);
+    // Local sugerido: o do dia extra que já existe, senão o do mesmo dia da semana.
+    const existing = extraDays.find(e => e.date === iso);
+    const weekly = iso ? rules.find(r => r.weekday === weekdayOfISO(iso) && r.is_active) : undefined;
+    setPlaceId(resolveLocation(existing ? existing.location_id : weekly?.location_id, places)?.id ?? '');
   };
 
   const openModal = (iso = '') => {
@@ -153,6 +166,7 @@ export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExt
         date, startTime: start, endTime: end,
         breakStart: hasBreak ? breakStart : null,
         breakEnd: hasBreak ? breakEnd : null,
+        ...(multi ? { locationId: placeId || null } : {}),
       });
       if (!res.success) { error('Não foi possível abrir o dia', res.error || 'Tente novamente.'); return; }
       if (res.extraDay) {
@@ -160,7 +174,8 @@ export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExt
         setExtraDays(prev => [...prev.filter(x => x.date !== saved.date), saved]);
       }
       const label = longDate(date);
-      success('Dia aberto', `${label.charAt(0).toUpperCase() + label.slice(1)}, das ${start} às ${end}. Suas clientes já podem agendar.`);
+      const where = multi ? ` em ${resolveLocation(placeId, places)?.name}` : '';
+      success('Dia aberto', `${label.charAt(0).toUpperCase() + label.slice(1)}${where}, das ${start} às ${end}. Suas clientes já podem agendar.`);
       setOpen(false);
       router.refresh();
     } catch {
@@ -232,6 +247,7 @@ export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExt
                   <span className="block text-caption text-n-600 num">
                     {hhmm(e.start_time)} às {hhmm(e.end_time)}
                     {e.break_start && e.break_end ? ` · intervalo ${hhmm(e.break_start)}–${hhmm(e.break_end)}` : ''}
+                    {multi ? ` · ${resolveLocation(e.location_id, places)?.name}` : ''}
                   </span>
                 </button>
                 <Button
@@ -270,6 +286,14 @@ export const ExtraDays: React.FC<ExtraDaysProps> = ({ professionalId, initialExt
               className="field-input"
             />
           </Field>
+
+          {multi && (
+            <Field label="Onde" required hint="A cliente que escolher este local vê esta data.">
+              <select value={placeId} onChange={(e) => { setPlaceId(e.target.value); setTouched(true); }} className="field-input">
+                {places.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+              </select>
+            </Field>
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <Field label="Atende das" required>

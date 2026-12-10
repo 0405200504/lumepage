@@ -31,6 +31,7 @@ export function extraDayAsRule(extra: ExtraDay): AvailabilityRule {
     slot_interval_minutes: extra.slot_interval_minutes,
     buffer_minutes: extra.buffer_minutes,
     is_active: true,
+    location_id: extra.location_id ?? null,
     created_at: extra.created_at,
     updated_at: extra.created_at,
   };

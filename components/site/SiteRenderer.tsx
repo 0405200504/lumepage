@@ -26,6 +26,7 @@ import type { PublicService, TemplateComponent } from './types';
 import { getTemplateMeta } from '@/lib/site/templates';
 import { normalizeConfig, resolveVisibleSections } from '@/lib/site/config';
 import { BookingModal } from '@/components/booking/BookingModal';
+import type { PublicPlace } from '@/lib/locations/places';
 
 import EditorialNude from './templates/EditorialNude';
 import GoldPremium from './templates/GoldPremium';
@@ -55,11 +56,13 @@ interface SiteRendererProps {
   templateId: string;
   config: SiteConfig;
   services: PublicService[];
+  /** Locais de atendimento (vários lugares). Vazio = um lugar só. */
+  places?: PublicPlace[];
   /** true no editor: sem botão flutuante e sem abrir o agendamento de verdade. */
   preview?: boolean;
 }
 
-export function SiteRenderer({ slug, templateId, config, services, preview }: SiteRendererProps) {
+export function SiteRenderer({ slug, templateId, config, services, places = [], preview }: SiteRendererProps) {
   const [booking, setBooking] = useState<{ open: boolean; serviceIds?: string[] }>({ open: false });
 
   const meta = getTemplateMeta(templateId);
@@ -70,8 +73,8 @@ export function SiteRenderer({ slug, templateId, config, services, preview }: Si
   const safeConfig = useMemo(() => normalizeConfig(config, meta.id), [config, meta.id]);
 
   const sections = useMemo(
-    () => resolveVisibleSections(safeConfig, meta.supportedSections, { hasServices: services.length > 0 }),
-    [safeConfig, meta.supportedSections, services.length],
+    () => resolveVisibleSections(safeConfig, meta.supportedSections, { hasServices: services.length > 0, hasPlaces: places.length >= 2 }),
+    [safeConfig, meta.supportedSections, services.length, places.length],
   );
 
   const onBook = useCallback((serviceId?: string) => {
@@ -86,8 +89,8 @@ export function SiteRenderer({ slug, templateId, config, services, preview }: Si
   return (
     <>
       {isLinks
-        ? <LinksPage config={safeConfig} services={services} onBook={onBook} preview={preview} />
-        : <Template config={safeConfig} services={services} sections={sections} onBook={onBook} preview={preview} />}
+        ? <LinksPage config={safeConfig} services={services} onBook={onBook} preview={preview} places={places} />
+        : <Template config={safeConfig} services={services} sections={sections} onBook={onBook} preview={preview} places={places} />}
 
       {!preview && (
         <BookingModal

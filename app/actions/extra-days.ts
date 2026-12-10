@@ -25,6 +25,8 @@ export async function openExtraDayAction(professionalId: string, input: {
   endTime: string;
   breakStart?: string | null;
   breakEnd?: string | null;
+  /** Em qual local atende nesse dia (quem tem vários). Vazio = o principal. */
+  locationId?: string | null;
 }) {
   try {
     if (isDemo(professionalId)) return { success: true as const };
@@ -61,6 +63,13 @@ export async function openExtraDayAction(professionalId: string, input: {
     const rules = await dbService.getAvailabilityRulesByProfessional(professionalId);
     const base = suggestedHours(date, rules);
 
+    // Local só entra se for desta profissional (id vindo do navegador não é confiável).
+    let locationId: string | null | undefined;
+    if (input.locationId !== undefined) {
+      const locations = await dbService.getLocationsByProfessional(professionalId).catch(() => []);
+      locationId = locations.some(l => l.id === input.locationId) ? input.locationId : null;
+    }
+
     const extraDay = await dbService.upsertExtraDay({
       professional_id: professionalId,
       date,
@@ -70,6 +79,7 @@ export async function openExtraDayAction(professionalId: string, input: {
       break_end: breakEnd ? `${breakEnd}:00` : null,
       slot_interval_minutes: base.slot_interval_minutes,
       buffer_minutes: base.buffer_minutes,
+      ...(locationId !== undefined ? { location_id: locationId } : {}),
     });
 
     revalidatePath('/dashboard/availability');

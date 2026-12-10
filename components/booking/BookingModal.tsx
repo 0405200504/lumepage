@@ -5,6 +5,7 @@ import { getBookingData } from '@/app/actions/booking';
 import { Professional, Service, Setting } from '@/types/database';
 import { BookingFlow } from './BookingFlow';
 import { useToast } from '../ui/Toast';
+import type { PublicPlace } from '@/lib/locations/places';
 
 interface BookingModalProps {
   professionalSlug: string;
@@ -25,6 +26,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   const [professional, setProfessional] = useState<Professional | null>(null);
   const [services, setServices] = useState<Service[]>([]);
   const [settings, setSettings] = useState<Setting | null>(null);
+  const [places, setPlaces] = useState<PublicPlace[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   // Carregar dados quando o modal for aberto
@@ -38,6 +40,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
             setProfessional(res.professional);
             setServices(res.services);
             setSettings(res.settings || null);
+            setPlaces(res.places || []);
           } else {
             error('Erro de Carregamento', res.error || 'Não foi possível carregar os dados de agendamento.');
             onClose();
@@ -89,6 +92,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
               professional={professional}
               services={services}
               settings={settings}
+              places={places}
               isEmbed={true}
               initialServiceIds={initialServiceIds}
               onSuccessClose={onClose}

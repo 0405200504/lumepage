@@ -610,7 +610,7 @@ export function normalizeConfig(
 export function resolveVisibleSections(
   config: SiteConfig,
   supported: SiteSectionId[],
-  opts: { hasServices: boolean },
+  opts: { hasServices: boolean; hasPlaces?: boolean },
 ): SiteSectionId[] {
   const supportedSet = new Set(supported);
   return config.sections.order.filter((id) => {
@@ -623,7 +623,7 @@ export function resolveVisibleSections(
       case 'testimonials': return config.content.testimonials.items.length > 0;
       case 'faq': return config.content.faq.items.length > 0;
       case 'stats': return config.content.stats.items.length > 0;
-      case 'location': return !!(config.identity.address || config.identity.city || config.content.location.hours);
+      case 'location': return !!(opts.hasPlaces || config.identity.address || config.identity.city || config.content.location.hours);
       default: return true;
     }
   });

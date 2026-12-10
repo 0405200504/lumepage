@@ -7,7 +7,8 @@ import {
   X, MessageCircle, Clock, PartyPopper, NotebookPen, Plus, Check, Trash2, GripVertical, Pencil,
   SlidersHorizontal, Lock, UtensilsCrossed, Layers, Moon,
 } from 'lucide-react';
-import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay } from '@/types/database';
+import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay, ProfessionalLocation } from '@/types/database';
+import { isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation, placeForMessage } from '@/lib/locations/places';
 import { getHolidayMap, Holiday } from '@/lib/holidays/brazil';
 import { statusMeta } from '@/lib/appointments/status';
 import { buildReminderLink, formatPriceBRL } from '@/lib/whatsapp';
@@ -23,7 +24,7 @@ import { MonoTrail } from '../ui/Mono';
 import { StatusLabel } from '../ui/StatusDot';
 import { StatusPill } from '../ui/StatusPill';
 import { EmptyState } from '../ui/EmptyState';
-import { CalendarPlus, CalendarClock, ShoppingBag } from 'lucide-react';
+import { CalendarPlus, CalendarClock, ShoppingBag, MapPin } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 
 type View = 'year' | 'month' | 'week' | 'day';
@@ -39,6 +40,8 @@ interface AgendaCalendarProps {
   availabilityRules?: AvailabilityRule[];
   /** Datas abertas fora da semana (aba Disponibilidade → Dias extras). */
   extraDays?: ExtraDay[];
+  /** Locais de atendimento: com dois ou mais, o dia e cada agendamento mostram onde. */
+  locations?: ProfessionalLocation[];
   /** Dia em que a agenda abre (YYYY-MM-DD). Sem ele, hoje. */
   initialDate?: string;
 }
@@ -68,7 +71,7 @@ const apptDragStart = (e: React.DragEvent, apptId: string) => {
 };
 
 export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
-  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], initialDate,
+  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], initialDate,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -179,6 +182,19 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
     }
     return map;
   }, [extraDays]);
+
+  // Vários locais: em qual ela está em cada dia (null = conta de um lugar só ou dia fechado).
+  const multiPlace = isMultiPlace(locations);
+  const placeOfDay = (iso: string): string | null => {
+      if (!multiPlace) return null;
+      const id = locationIdForDate(iso, availabilityRules, extraDays, locations);
+      return id ? resolveLocation(id, locations)?.name ?? null : null;
+    };
+  const placeOfAppt = (a: Appointment): string | null =>
+    multiPlace ? placeOfAppointment(a, availabilityRules, extraDays, locations)?.name ?? null : null;
+  /** {local} do lembrete: o local do atendimento com endereço (vazio numa conta de um lugar só). */
+  const placeMsgOfAppt = (a: Appointment): string | undefined =>
+    multiPlace ? placeForMessage(placeOfAppointment(a, availabilityRules, extraDays, locations)) : undefined;
 
   const holidayMap = useMemo<Record<string, Holiday>>(() => {
     const y = cursor.getFullYear();
@@ -494,14 +510,14 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
 
           {view === 'day' && (
             <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} />
+            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} placeOfDay={placeOfDay} />
             </div>
           )}
           {view === 'month' && (
             <MonthView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} activeOf={activeOf} onSelectDay={setSelectedISO} dropProps={dropProps} dragOverISO={dragOverISO} />
           )}
           {view === 'week' && (
-            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} />
+            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} placeOfDay={placeOfDay} />
           )}
           {view === 'year' && (
             <YearView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} activeOf={activeOf} onPickMonth={(m: number) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />
@@ -535,6 +551,9 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
           blocks={blockByDate[selectedISO] || []}
           reminderTemplate={reminderTemplate}
           services={services}
+          dayPlace={placeOfDay(selectedISO)}
+          placeOfAppt={placeOfAppt}
+          placeMsgOfAppt={placeMsgOfAppt}
           onClose={() => setSelectedISO(null)}
           onAddTask={addTask}
           onToggleTask={toggleT}
@@ -839,7 +858,7 @@ const OffHoursBands: React.FC<{ ranges: [number, number][]; yOf: (m: number) => 
   </>
 );
 
-const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt }) => {
+const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, placeOfDay }) => {
   const iso = isoOf(cursor);
   const isToday = sameDay(cursor, today);
   const holiday = holidayMap[iso];
@@ -931,6 +950,9 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
           <span className={`num inline-flex items-center justify-center h-10 w-10 rounded-control text-label font-semibold ${isToday ? 'bg-wine-700 text-white' : 'text-heading bg-n-100'}`}>{cursor.getDate()}</span>
           <div>
             <p className="text-label font-semibold text-heading capitalize">{WEEKDAYS_SHORT[cursor.getDay()]}{isToday ? ' · Hoje' : ''}</p>
+            {placeOfDay?.(iso) && (
+              <p className="flex items-center gap-1 text-caption font-semibold text-wine-700"><MapPin className="h-3.5 w-3.5" aria-hidden />{placeOfDay(iso)}</p>
+            )}
             <p className="num text-caption text-n-500">{appts.length} {appts.length === 1 ? 'agendamento' : 'agendamentos'}</p>
           </div>
         </div>
@@ -1264,7 +1286,7 @@ const MobileAgendaChrome: React.FC<{
 };
 
 /* ---------------- SEMANA (grade de horários, colunas por dia) ---------------- */
-const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends }) => {
+const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends, placeOfDay }) => {
   const ws = startOfWeek(cursor);
   const allDays = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const days = showWeekends ? allDays : allDays.filter(d => d.getDay() !== 0 && d.getDay() !== 6);
@@ -1327,6 +1349,7 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
             >
               <p className="overline text-n-500">{WEEKDAYS_SHORT[d.getDay()]}</p>
               <span className={`mono mt-0.5 inline-flex items-center justify-center h-7 w-7 text-caption rounded-badge ${isToday ? 'bg-wine-700 text-white' : 'text-ink'}`}>{d.getDate()}</span>
+              {placeOfDay?.(iso) && <p className="text-micro font-semibold text-n-600 truncate" title={placeOfDay(iso)}>{placeOfDay(iso)}</p>}
               {count > 0 && <p className="num text-micro font-semibold text-wine-700 truncate">{count}</p>}
             </button>
           );
@@ -1522,11 +1545,13 @@ const STATUS_OPTIONS: { value: AppointmentStatus; label: string }[] = [
 const DayDetail: React.FC<{
   iso: string; appts: Appointment[]; tasks: Task[]; holiday?: Holiday; blocks: TimeBlock[];
   reminderTemplate?: string; services: Service[]; onClose: () => void;
+  /** Local do dia e de cada agendamento (só com vários locais). */
+  dayPlace?: string | null; placeOfAppt?: (a: Appointment) => string | null; placeMsgOfAppt?: (a: Appointment) => string | undefined;
   onAddTask: (iso: string, content: string, time: string) => Promise<{ success: boolean; error?: string }>;
   onToggleTask: (t: Task) => void; onRemoveTask: (t: Task) => void; onRemoveAppt: (id: string) => void;
   onEditAppt: (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus }) => Promise<boolean>;
   onQuickBook: (iso: string) => void;
-}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onQuickBook }) => {
+}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onQuickBook }) => {
   const [y, mo, d] = iso.split('-').map(Number);
   const dateObj = new Date(y, mo - 1, d);
   const longLabel = `${WEEKDAYS_SHORT[dateObj.getDay()]}, ${d} de ${MONTHS[mo - 1]} de ${y}`;
@@ -1554,6 +1579,11 @@ const DayDetail: React.FC<{
           <div className="min-w-0">
             <p className="overline text-white/60">Detalhes do dia</p>
             <h3 className="text-h2 mt-1 capitalize">{longLabel}</h3>
+            {dayPlace && (
+              <span className="mt-2 mr-2 inline-flex items-center gap-1.5 text-caption font-semibold bg-white/15 rounded-badge px-2.5 py-1">
+                <MapPin className="h-4 w-4" aria-hidden /> Atende em {dayPlace}
+              </span>
+            )}
             {holiday && (
               <span className="mt-2 inline-flex items-center gap-1.5 text-caption font-semibold bg-white/15 rounded-badge px-2.5 py-1">
                 <PartyPopper className="h-4 w-4" aria-hidden /> {holiday.name}
@@ -1682,6 +1712,11 @@ const DayDetail: React.FC<{
                   <div className="px-4 pb-3">
                     <h4 className="text-label font-semibold text-heading">{a.client_name}</h4>
                     <p className="text-caption text-n-500">{formatServiceNames(resolveAppointmentServices(a, services)) || a.service?.name}</p>
+                    {placeOfAppt?.(a) && (
+                      <p className={`mt-0.5 inline-flex items-center gap-1 text-caption font-semibold ${placeOfAppt(a) === dayPlace ? 'text-n-600' : 'text-warning'}`}>
+                        <MapPin className="h-3.5 w-3.5" aria-hidden /> {placeOfAppt(a)}
+                      </p>
+                    )}
                   </div>
 
                   {/* Formulário de edição (inline) */}
@@ -1704,7 +1739,7 @@ const DayDetail: React.FC<{
                   {!isEditing && a.status !== 'cancelled' && (
                     <div className="px-4 pb-4">
                       <a
-                        href={buildReminderLink(a, reminderTemplate)}
+                        href={buildReminderLink(a, reminderTemplate, placeMsgOfAppt?.(a))}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold text-success bg-success-bg hover:bg-success hover:text-white border border-success-border hover:border-success rounded-chip transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"

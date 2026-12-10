@@ -13,6 +13,7 @@ import { Field } from '../ui/Field';
 import { Modal } from '../ui/Modal';
 import { Portal } from '../ui/Portal';
 import TurnstileWidget, { turnstileConfigured } from './TurnstileWidget';
+import type { PublicPlace } from '@/lib/locations/places';
 
 const PAYMENT_METHODS = ['PIX', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito', 'Não sei ainda'];
 
@@ -56,6 +57,9 @@ interface BookingFlowProps {
   professional: Professional;
   services: Service[];
   settings: Setting | null;
+  /** Locais de atendimento (quem atende em vários lugares). Com dois ou mais, a
+   *  cliente escolhe onde antes do dia, e o calendário mostra só os dias dali. */
+  places?: PublicPlace[];
   /** Dentro do popup da Minha Página ou do widget: sem a coluna do tecido, com o cabeçalho compacto. */
   isEmbed?: boolean;
   onSuccessClose?: () => void;
@@ -72,6 +76,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   professional,
   services,
   settings,
+  places = [],
   isEmbed = false,
   onSuccessClose,
   onClose,
@@ -170,6 +175,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   // Dias que a cliente pode escolher (de hoje até a antecedência máxima)
   const [availableDays, setAvailableDays] = useState<{ dateStr: string }[]>([]);
 
+  // Vários locais: a cliente escolhe onde antes do dia. Com um só, nada muda.
+  const multiPlace = places.length >= 2;
+  const [placeId, setPlaceId] = useState('');
+  const selectedPlace = multiPlace ? places.find(p => p.id === placeId) ?? null : null;
+
   // Disparar evento de abertura do fluxo
   useEffect(() => {
     if (onAnalyticsEvent) {
@@ -201,7 +211,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const [unavailableDays, setUnavailableDays] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    if (selectedServices.length === 0 || availableDays.length === 0) {
+    if (selectedServices.length === 0 || availableDays.length === 0 || (multiPlace && !placeId)) {
       setUnavailableDays(new Set());
       return;
     }
@@ -212,6 +222,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           professional.id,
           availableDays.map(d => d.dateStr),
           selectedServices.map(s => s.id),
+          multiPlace ? placeId : undefined,
         );
         if (cancelled || !res.success || !res.availability) return;
         const closed = new Set<string>();
@@ -223,7 +234,18 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [availableDays, selectedServices.map(s => s.id).join(','), professional.id]);
+  }, [availableDays, selectedServices.map(s => s.id).join(','), professional.id, placeId]);
+
+  /** Trocar de local zera o dia: o calendário passa a mostrar só os dias de lá. */
+  const handleSelectPlace = (id: string) => {
+    if (id === placeId) return;
+    setPlaceId(id);
+    setSelectedDate('');
+    setSelectedTime('');
+    setSlots([]);
+    setViewMonth('');
+    if (onAnalyticsEvent) onAnalyticsEvent('place_selected', { place_id: id });
+  };
 
   // Carregar slots quando mudar de data (usa a soma das durações dos serviços escolhidos)
   useEffect(() => {
@@ -266,7 +288,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
       onAnalyticsEvent('service_selected', { service_ids: selectedServices.map(s => s.id) });
     }
     setStep(2);
-    if (availableDays.length > 0 && !selectedDate) {
+    // Com vários locais o dia só vem depois de escolher onde.
+    if (!multiPlace && availableDays.length > 0 && !selectedDate) {
       setSelectedDate(availableDays[0].dateStr);
     }
   };
@@ -275,6 +298,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   // tem horário (ou nenhum está selecionado), move a seleção para o primeiro dia livre.
   useEffect(() => {
     if (availableDays.length === 0) return;
+    if (multiPlace && !placeId) return;
     const currentIsBad = !selectedDate || unavailableDays.has(selectedDate);
     if (!currentIsBad) return;
     const firstFree = availableDays.find(d => !unavailableDays.has(d.dateStr));
@@ -347,6 +371,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
         notes: notes || undefined,
         paymentMethod: paymentMethod || undefined,
         captchaToken: captchaToken || undefined,
+        ...(selectedPlace ? { locationId: selectedPlace.id } : {}),
       });
 
       if (res.success && res.appointmentId) {
@@ -381,7 +406,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const getWhatsAppLink = () => {
     if (!selectedService || !selectedDate || !selectedTime) return '#';
     const formattedDate = asDate(selectedDate).toLocaleDateString('pt-BR');
-    const message = `Oi, ${professional.name}! Acabei de solicitar um agendamento de ${servicesLabel} para o dia ${formattedDate} às ${hhmm(selectedTime)} pelo Lume Agenda.`;
+    const where = selectedPlace ? ` em ${selectedPlace.name}` : '';
+    const message = `Oi, ${professional.name}! Acabei de solicitar um agendamento de ${servicesLabel} para o dia ${formattedDate} às ${hhmm(selectedTime)}${where} pelo Lume Agenda.`;
     const cleanPhone = professional.whatsapp.replace(/\D/g, '') || '';
     return `https://wa.me/55${cleanPhone}?text=${encodeURIComponent(message)}`;
   };
@@ -425,7 +451,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const showPrice = !!settings?.show_price_public;
   const photo = professional.logo_url || professional.profile_image_url;
   const bio = professional.public_bio || professional.description;
-  const place = [professional.address, [professional.city, professional.state].filter(Boolean).join(' - ')].filter(Boolean).join(' · ');
+  const place = multiPlace
+    ? places.map(p => p.name).join(' · ')
+    : [professional.address, [professional.city, professional.state].filter(Boolean).join(' - ')].filter(Boolean).join(' · ');
   /** No celular o tecido encolhe depois da primeira etapa: o assunto passa a ser a escolha. */
   const compact = isEmbed || step > 1;
 
@@ -445,6 +473,13 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
         <dt className="text-caption opacity-70">{selectedServices.length > 1 ? 'Serviços' : 'Serviço'}</dt>
         <dd className="mt-0.5 text-body-sm font-medium">{servicesLabel}</dd>
       </div>
+      {selectedPlace && (
+        <div>
+          <dt className="text-caption opacity-70">Local</dt>
+          <dd className="mt-0.5 text-body-sm font-medium">{selectedPlace.name}</dd>
+          {selectedPlace.line && <dd className="text-caption opacity-70">{selectedPlace.line}</dd>}
+        </div>
+      )}
       {selectedDate && selectedTime && (
         <div>
           <dt className="text-caption opacity-70">Dia e horário</dt>
@@ -624,6 +659,42 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           {/* ETAPA 2: dia e horário */}
           {step === 2 && selectedService && (
             <div className="space-y-7">
+              {multiPlace && (
+                <section aria-label="Local">
+                  <h3 className="font-sans text-body font-semibold text-heading">Escolha o local</h3>
+                  <div className={`mt-3 grid gap-2.5 ${places.length === 2 ? 'sm:grid-cols-2' : ''}`} role="radiogroup" aria-label="Local do atendimento">
+                    {places.map(p => {
+                      const on = p.id === placeId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          onClick={() => handleSelectPlace(p.id)}
+                          className={`flex min-w-0 items-start gap-3 rounded-2xl px-4 py-3.5 text-left transition-ui cursor-pointer ${
+                            on
+                              ? 'bg-accent-soft ring-2 ring-inset ring-accent'
+                              : 'bg-surface-2 hover:bg-surface-3'
+                          }`}
+                        >
+                          <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${on ? 'bg-accent text-on-accent' : 'bg-surface text-muted'}`}>
+                            <MapPin className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-body-sm font-semibold text-heading">{p.name}</span>
+                            {p.line && <span className="mt-0.5 block text-caption text-muted">{p.line}</span>}
+                            {p.daysLabel && <span className="mt-1 block text-caption text-faint first-letter:uppercase">{p.daysLabel}</span>}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {selectedPlace?.note && <p className="mt-2.5 text-caption text-muted">{selectedPlace.note}</p>}
+                </section>
+              )}
+
+              {(!multiPlace || placeId) && (<>
               <section aria-label="Dia">
                 <div className="flex items-center justify-between gap-3">
                   <h3 className="font-sans text-body font-semibold text-heading">{monthLabel}</h3>
@@ -728,6 +799,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                   Não achou um horário? Entre na lista de espera
                 </button>
               </section>
+              </>)}
             </div>
           )}
 
@@ -821,6 +893,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                 {([
                   ['Profissional', professional.name],
                   [selectedServices.length > 1 ? 'Serviços' : 'Serviço', `${servicesLabel} · ${formatDuration(totalDuration)}`],
+                  ...(selectedPlace ? [['Local', [selectedPlace.name, selectedPlace.line].filter(Boolean).join(' · ')]] : []),
                   ['Dia', dateLong(selectedDate)],
                   ['Horário', hhmm(selectedTime)],
                   ['Seu nome', clientName],
@@ -877,6 +950,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
               <dl className="well mt-6 w-full max-w-md divide-y divide-line px-5 text-left">
                 {([
                   [selectedServices.length > 1 ? 'Serviços' : 'Serviço', servicesLabel],
+                  ...(selectedPlace ? [['Local', [selectedPlace.name, selectedPlace.line].filter(Boolean).join(' · ')]] : []),
                   ['Dia', dateLong(selectedDate)],
                   ['Horário', hhmm(selectedTime)],
                   ...(paymentMethod ? [['Pagamento', paymentMethod]] : []),

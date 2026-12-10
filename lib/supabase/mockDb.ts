@@ -2,7 +2,7 @@ import {
   Professional, Profile, Service, AvailabilityRule,
   TimeBlock, Setting, Client, Appointment, AppointmentStatus, BlockType,
   Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
-  ExtraDay, Product, ProductSale
+  ExtraDay, Product, ProductSale, ProfessionalLocation
 } from '@/types/database';
 
 // Declarar tipo global para persistência em memória durante o dev server
@@ -26,6 +26,7 @@ declare global {
   var __mockExtraDays: ExtraDay[] | undefined;
   var __mockProducts: Product[] | undefined;
   var __mockProductSales: ProductSale[] | undefined;
+  var __mockLocations: ProfessionalLocation[] | undefined;
 }
 
 const DEFAULT_PROF_ID = 'b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2';
@@ -435,6 +436,35 @@ export const mockDb = {
   },
   deleteExtraDay: (id: string) => {
     globalThis.__mockExtraDays = (globalThis.__mockExtraDays ||= []).filter(e => e.id !== id);
+    return true;
+  },
+
+  // Locais de atendimento (vários lugares)
+  getLocationsByProfessional: (profId: string): ProfessionalLocation[] =>
+    (globalThis.__mockLocations ||= [])
+      .filter(l => l.professional_id === profId)
+      .sort((a, b) => a.position - b.position),
+  upsertLocation: (data: Partial<ProfessionalLocation> & { professional_id: string; name: string }): ProfessionalLocation => {
+    const list = (globalThis.__mockLocations ||= []);
+    const now = new Date().toISOString();
+    const i = data.id ? list.findIndex(l => l.id === data.id && l.professional_id === data.professional_id) : -1;
+    const row: ProfessionalLocation = {
+      address: null, city: null, state: null, note: null, position: 0, is_active: true,
+      ...(i >= 0 ? list[i] : {}),
+      ...data,
+      id: i >= 0 ? list[i].id : 'loc_' + Math.random().toString(36).substr(2, 9),
+      created_at: i >= 0 ? list[i].created_at : now,
+      updated_at: now,
+    } as ProfessionalLocation;
+    if (i >= 0) list[i] = row; else list.push(row);
+    return row;
+  },
+  deleteLocation: (id: string, professionalId: string) => {
+    globalThis.__mockLocations = (globalThis.__mockLocations ||= []).filter(l => !(l.id === id && l.professional_id === professionalId));
+    // Igual ao ON DELETE SET NULL do banco: os dias voltam para o principal.
+    for (const r of mockData.availabilityRules) if (r.location_id === id) r.location_id = null;
+    for (const e of (globalThis.__mockExtraDays ||= [])) if (e.location_id === id) e.location_id = null;
+    for (const a of mockData.appointments) if (a.location_id === id) a.location_id = null;
     return true;
   },
 

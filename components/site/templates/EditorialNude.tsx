@@ -23,7 +23,7 @@ import { Reveal, REVEAL_CSS } from '../Reveal';
 import {
   SiteImage, ImageFallback, Paragraphs, Stars, initials,
   formatPrice, formatDuration, buildNav, SECTION_ANCHOR,
-  whatsappHref, instagramHref, mapsHref,
+  whatsappHref, instagramHref, mapsHref, siteAddresses,
   IconWhatsApp, IconInstagram, IconMapPin, IconClock, IconPhone,
   IconMenu, IconClose, IconChevron, IconSparkle,
 } from '../shared';
@@ -216,13 +216,14 @@ const CSS = `
 .t-nude .fab:hover { background: var(--lume-primary-hover); }
 `;
 
-export default function EditorialNude({ config, services, sections, onBook, preview }: TemplateProps) {
+export default function EditorialNude({ config, services, sections, onBook, preview, places }: TemplateProps) {
   const [menu, setMenu] = useState(false);
   const { identity, content } = config;
   const nav = buildNav(sections);
   const wa = whatsappHref(config);
   const ig = instagramHref(config);
   const maps = mapsHref(config);
+  const addresses = siteAddresses(config, places);
   const brandName = identity.studioName || identity.professionalName || 'Meu estúdio';
 
   const heroImage = content.hero.imageUrl || identity.photoUrl;
@@ -474,19 +475,19 @@ export default function EditorialNude({ config, services, sections, onBook, prev
               </Reveal>
               <Reveal delay={90}>
                 <dl className="info-grid">
-                  {(identity.address || identity.city) && (
-                    <div className="info">
+                  {addresses.map(a => (
+                    <div className="info" key={a.key}>
                       <span className="info-ico"><IconMapPin /></span>
                       <div>
-                        <dt>Endereço</dt>
+                        <dt>{a.label}</dt>
                         <dd>
-                          {maps
-                            ? <a href={maps} target="_blank" rel="noopener noreferrer">{[identity.address, identity.city].filter(Boolean).join(' — ')}</a>
-                            : [identity.address, identity.city].filter(Boolean).join(' — ')}
+                          {a.href
+                        ? <a href={a.href} target="_blank" rel="noopener noreferrer">{a.text}</a>
+                        : a.text}{a.days && <><br /><small>{a.days}</small></>}
                         </dd>
                       </div>
                     </div>
-                  )}
+                  ))}
                   {content.location.hours && (
                     <div className="info">
                       <span className="info-ico"><IconClock /></span>

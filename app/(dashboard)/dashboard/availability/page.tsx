@@ -3,6 +3,7 @@ import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { AvailabilityEditor } from '@/components/dashboard/AvailabilityEditor';
 import { ExtraDays } from '@/components/dashboard/ExtraDays';
+import { Locations } from '@/components/dashboard/Locations';
 
 export const metadata = {
   title: 'Disponibilidade Semanal | Lume Agenda Dashboard',
@@ -16,14 +17,23 @@ export default async function DashboardAvailabilityPage({ searchParams }: { sear
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [rules, extraDays] = await Promise.all([
+  const [rules, extraDays, locations, professional] = await Promise.all([
     dbService.getAvailabilityRulesByProfessional(professionalId),
     dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+    dbService.getLocationsByProfessional(professionalId).catch(() => []),
+    dbService.getProfessionalById(professionalId),
   ]);
 
   return (
-    <AvailabilityEditor initialRules={rules} professionalId={professionalId}>
+    <AvailabilityEditor initialRules={rules} professionalId={professionalId} locations={locations}>
+      <Locations
+        professionalId={professionalId}
+        initialLocations={locations}
+        rules={rules}
+        profileAddress={{ address: professional?.address ?? null, city: professional?.city ?? null, state: professional?.state ?? null }}
+      />
       <ExtraDays
+        locations={locations}
         key={openDate ?? 'sem-data'}
         professionalId={professionalId}
         initialExtraDays={extraDays}

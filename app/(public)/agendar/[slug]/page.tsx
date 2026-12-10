@@ -58,6 +58,7 @@ export default async function BookingPage({ params, searchParams }: PageProps) {
           professional={res.professional}
           services={res.services}
           settings={res.settings || null}
+          places={res.places}
           isEmbed={true}
         />
       </div>
@@ -72,6 +73,7 @@ export default async function BookingPage({ params, searchParams }: PageProps) {
         professional={res.professional}
         services={res.services}
         settings={res.settings || null}
+          places={res.places}
         isEmbed={false}
       />
 
