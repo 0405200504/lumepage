@@ -22,6 +22,7 @@ import type { SiteConfig } from '@/types/site';
 import type { PublicService } from '../types';
 import { themeToCssVars } from '@/lib/site/theme';
 import { resolveLinks, type ResolvedLink } from '@/lib/site/config';
+import type { PublicPlace } from '@/lib/locations/places';
 import {
   SiteImage, initials, formatPrice, formatDuration,
   IconWhatsApp, IconInstagram, IconMapPin, IconArrow, IconClock,
@@ -115,15 +116,27 @@ export interface LinksPageProps {
   services: PublicService[];
   onBook: (serviceId?: string) => void;
   preview?: boolean;
+  /** Locais de atendimento (vários lugares). Vazio = um lugar só. */
+  places?: PublicPlace[];
 }
 
 const MAX_SERVICES_SHOWN = 6;
 
-export default function LinksPage({ config, services, onBook }: LinksPageProps) {
+export default function LinksPage({ config, services, onBook, places = [] }: LinksPageProps) {
   const { identity: i, links } = config;
   const name = i.studioName || i.professionalName || 'Minha página';
-  const subtitle = [i.role, i.city].filter(Boolean).join(' · ');
-  const resolved = resolveLinks(config);
+  const multiPlace = places.length >= 2;
+  // Vários locais: embaixo do nome vão todas as cidades, não só a do perfil.
+  const cities = multiPlace
+    ? [...new Set(places.map(p => p.city || p.name).filter(Boolean))].join(' · ')
+    : i.city;
+  const subtitle = [i.role, cities].filter(Boolean).join(' · ');
+  // Vários locais: o "Como chegar" vira um botão por local ("Como chegar · Cerquilho").
+  const resolved = multiPlace
+    ? resolveLinks(config).flatMap(link => link.kind !== 'maps' ? [link] : places
+        .filter(p => p.mapsUrl)
+        .map(p => ({ ...link, id: `${link.id}-${p.id}`, label: `${link.label} · ${p.name}`, href: p.mapsUrl! })))
+    : resolveLinks(config);
   const shown = links.showServices ? services.slice(0, MAX_SERVICES_SHOWN) : [];
   const hasMore = links.showServices && services.length > MAX_SERVICES_SHOWN;
   const hours = config.content.location.hours;
@@ -210,11 +223,17 @@ export default function LinksPage({ config, services, onBook }: LinksPageProps) 
         )}
 
         <footer className="foot">
-          {(i.address || hours) && (
-            <p className="addr">
-              {[i.address, hours].filter(Boolean).join(' · ')}
-            </p>
-          )}
+          {multiPlace
+            ? places.map(p => (
+                <p key={p.id} className="addr">
+                  {[p.name, p.daysLabel].filter(Boolean).join(': ')}{p.line ? ` · ${p.line}` : ''}
+                </p>
+              ))
+            : (i.address || hours) && (
+              <p className="addr">
+                {[i.address, hours].filter(Boolean).join(' · ')}
+              </p>
+            )}
           <p className="by">Página feita com Lume</p>
         </footer>
       </main>

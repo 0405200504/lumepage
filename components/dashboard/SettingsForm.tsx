@@ -382,6 +382,10 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
             {/* Endereço */}
             <div className="border-t border-n-100 pt-5 space-y-4">
               <h4 className="text-caption font-bold text-n-400 uppercase tracking-wider">Local de Atendimento</h4>
+              <p className="text-caption text-n-600 -mt-2">
+                Atende em mais de um lugar, como outra cidade ou outra clínica?{' '}
+                <a href="/dashboard/availability" className="font-semibold text-wine-700 hover:underline">Cadastre os locais em Disponibilidade</a>.
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
                   <label className="mono-micro text-n-500 block mb-1.5">

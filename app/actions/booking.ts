@@ -14,6 +14,8 @@ import { sendWhatsAppText } from '@/lib/uazapi';
 import { fillTemplate, formatDateBR, formatPriceBRL, normalizeWhatsapp } from '@/lib/whatsapp';
 import { pushToProfessional } from '@/lib/push/send';
 import { newBookingPush } from '@/lib/push/messages';
+import { isMultiPlace, locationIdForDate, publicPlaces, resolveLocation, placeForMessage } from '@/lib/locations/places';
+import { locationIdForBooking } from '@/lib/locations/server';
 
 /**
  * Busca dados da profissional e serviços pelo slug para a página pública.
@@ -29,13 +31,19 @@ export async function getBookingData(slug: string) {
     // Público: só serviços ativos E visíveis para a cliente (client_visible).
     const activeServices = services.filter(s => s.is_active && s.client_visible !== false);
 
-    const settings = await dbService.getSettingsByProfessional(professional.id);
+    const [settings, locations, rules] = await Promise.all([
+      dbService.getSettingsByProfessional(professional.id),
+      dbService.getLocationsByProfessional(professional.id).catch(() => []),
+      dbService.getAvailabilityRulesByProfessional(professional.id).catch(() => []),
+    ]);
 
     return {
       success: true,
       professional,
       services: activeServices,
-      settings
+      settings,
+      // Vários locais: a cliente escolhe onde antes do dia. Vazio = um lugar só.
+      places: publicPlaces(locations, rules),
     };
   } catch (e: any) {
     return { success: false, error: e.message || 'Erro ao carregar dados de agendamento.' };
@@ -120,13 +128,26 @@ export async function getSlotsForServicesAction(professionalId: string, dateStr:
  * para a interface riscar essas datas. Calcula em lote (eficiente) com a duração
  * somada dos serviços escolhidos.
  */
-export async function getDaysAvailabilityAction(professionalId: string, dateStrs: string[], serviceIds: string[]) {
+export async function getDaysAvailabilityAction(professionalId: string, dateStrs: string[], serviceIds: string[], locationId?: string | null) {
   try {
     if (!dateStrs?.length) return { success: true, availability: {} as Record<string, boolean> };
     const services = (await dbService.getServicesByIds(serviceIds)).filter(s => s.is_active && s.client_visible !== false);
     if (!services.length) return { success: false, error: 'Serviço indisponível.' };
     const duration = sumDurationMinutes(services);
     const availability = await getDaysAvailability(professionalId, dateStrs, duration);
+    // Local escolhido pela cliente: os dias de outro local saem do calendário.
+    if (locationId) {
+      const [locations, rules, extraDays] = await Promise.all([
+        dbService.getLocationsByProfessional(professionalId).catch(() => []),
+        dbService.getAvailabilityRulesByProfessional(professionalId),
+        dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+      ]);
+      if (isMultiPlace(locations)) {
+        for (const d of dateStrs) {
+          if (availability[d] && locationIdForDate(d, rules, extraDays, locations) !== locationId) availability[d] = false;
+        }
+      }
+    }
     return { success: true, availability };
   } catch (e: any) {
     return { success: false, error: e.message || 'Erro ao calcular disponibilidade dos dias.' };
@@ -230,6 +251,8 @@ export async function createManualAppointmentAction(input: {
 
     const endTime = `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}:00`;
     const finalStart = startTime.length === 5 ? `${startTime}:00` : startTime;
+    // Vários locais: o atendimento fica no local daquele dia.
+    const locationId = await locationIdForBooking(professionalId, date);
 
     const appointment = await dbService.createAppointment({
       professional_id: professionalId,
@@ -245,6 +268,7 @@ export async function createManualAppointmentAction(input: {
       notes: input.notes?.trim() || null,
       cancellation_reason: null,
       payment_method: input.paymentMethod || null,
+      ...(locationId !== undefined ? { location_id: locationId } : {}),
     });
 
     // Agendamento criado pela profissional já entra como confirmado
@@ -272,6 +296,7 @@ export async function createManualAppointmentAction(input: {
           profissional: '',
           preco: formatPriceBRL(sumPriceCents(services)),
           forma_pagamento: input.paymentMethod || '',
+          local: await messagePlace(professionalId, locationId),
         }, waSettings.custom_variables);
         const ok = await sendWhatsAppText(waSettings.uazapi_url, waSettings.uazapi_token, cleanPhone, msg);
         if (ok) {
@@ -302,6 +327,7 @@ interface CreateAppointmentInput {
   clientBirthday?: string;
   paymentMethod?: string;
   captchaToken?: string; // token do Turnstile (só exigido se o captcha estiver configurado)
+  locationId?: string | null; // local que a cliente escolheu (quem atende em vários lugares)
   fromAssistant?: boolean; // marcado pela Ana (só vale em chamada interna): sem notificação
 }
 
@@ -387,13 +413,24 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
     //
     // O buffer efetivo segue a MESMA precedência do motor de horários: regra do
     // dia (aba Disponibilidade) → default global → 15 min.
-    const [dayRules, agendaSettings, extraDays] = await Promise.all([
+    const [dayRules, agendaSettings, extraDays, locations] = await Promise.all([
       dbService.getAvailabilityRulesByProfessional(professionalId).catch(() => []),
       dbService.getSettingsByProfessional(professionalId).catch(() => null),
       dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+      dbService.getLocationsByProfessional(professionalId).catch(() => []),
     ]);
     const dayRule = ruleForDate(date, dayRules, extraDays);
     const bufferMinutes = dayRule?.buffer_minutes ?? agendaSettings?.default_buffer_minutes ?? 15;
+
+    // Vários locais: o local é SEMPRE o do dia (decidido aqui, não no navegador).
+    // Se a cliente escolheu outro, a agenda mudou enquanto ela marcava: avisa
+    // em vez de mandá-la para a cidade errada.
+    const multiPlace = isMultiPlace(locations);
+    const locationId = multiPlace ? locationIdForDate(date, dayRules, extraDays, locations) : null;
+    if (multiPlace && input.locationId && locationId && input.locationId !== locationId) {
+      const real = resolveLocation(locationId, locations);
+      return { success: false, error: `Nesse dia o atendimento é em ${real?.name ?? 'outro local'}. Volte e escolha outro dia.` };
+    }
 
     let appointment;
     try {
@@ -411,6 +448,7 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
         notes: notes || null,
         cancellation_reason: null,
         payment_method: input.paymentMethod || null,
+        ...(multiPlace ? { location_id: locationId } : {}),
       }, { concurrencyBufferMinutes: bufferMinutes });
     } catch (e: unknown) {
       if (e instanceof SlotTakenError) {
@@ -473,6 +511,7 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
           profissional: professional?.name || '',
           preco: formatPriceBRL(sumPriceCents(activeServices)),
           forma_pagamento: input.paymentMethod || '',
+          local: placeForMessage(multiPlace ? resolveLocation(locationId, locations) : null, professional),
         }, waSettings.custom_variables);
         const ok = await sendWhatsAppText(waSettings.uazapi_url, waSettings.uazapi_token, cleanPhone, msg);
         if (ok) {
@@ -497,4 +536,13 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
     console.error('Erro ao agendar:', e);
     return { success: false, error: e.message || 'Ocorreu um erro interno ao realizar seu agendamento.' };
   }
+}
+
+/** Texto do {local} para mensagens fora do agendamento público. */
+async function messagePlace(professionalId: string, locationId: string | null | undefined): Promise<string> {
+  const [professional, locations] = await Promise.all([
+    dbService.getProfessionalById(professionalId).catch(() => null),
+    locationId ? dbService.getLocationsByProfessional(professionalId).catch(() => []) : Promise.resolve([]),
+  ]);
+  return placeForMessage(locationId ? resolveLocation(locationId, locations) : null, professional);
 }

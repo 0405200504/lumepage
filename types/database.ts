@@ -122,6 +122,8 @@ export interface AvailabilityRule {
   slot_interval_minutes: number;
   buffer_minutes: number;
   is_active: boolean;
+  /** Local em que atende neste dia da semana (migração v53). NULL = o principal. */
+  location_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -141,7 +143,29 @@ export interface ExtraDay {
   break_end: string | null;
   slot_interval_minutes: number;
   buffer_minutes: number;
+  /** Local em que atende nesta data (migração v53). NULL = o principal. */
+  location_id?: string | null;
   created_at: string;
+}
+
+/**
+ * Local de atendimento (migração v53). Quem atende em mais de um lugar — duas
+ * cidades, várias clínicas — cadastra cada um e escolhe, na Disponibilidade, em
+ * qual atende cada dia. Conta sem nenhum local = um lugar só (vale o endereço do
+ * cadastro em `professionals`). `position` 0 é o principal.
+ */
+export interface ProfessionalLocation {
+  id: string;
+  professional_id: string;
+  name: string;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  note: string | null;
+  position: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface TimeBlock {
@@ -261,6 +285,7 @@ export interface Appointment {
   payment_method?: string | null;
   deleted_at?: string | null; // lixeira (soft-delete)
   google_event_id?: string | null; // ID do evento no Google Calendar (sync bidirecional)
+  location_id?: string | null; // local em que foi marcado (migração v53); NULL = o principal
   created_at: string;
   updated_at: string;
   automation_booking_sent_at?: string | null;

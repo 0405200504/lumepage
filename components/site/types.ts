@@ -9,6 +9,7 @@
  */
 
 import type { SiteConfig, SiteSectionId } from '@/types/site';
+import type { PublicPlace } from '@/lib/locations/places';
 
 /**
  * Serviço como a página pública o enxerga — recorte MÍNIMO do `services` da
@@ -35,6 +36,9 @@ export interface TemplateProps {
   onBook: (serviceId?: string) => void;
   /** true dentro do editor: desativa navegação que atrapalharia o preview. */
   preview?: boolean;
+  /** Locais de atendimento (quem atende em vários lugares), lidos da agenda em
+   *  tempo real. Vazio = um lugar só: vale o endereço da identidade. */
+  places?: PublicPlace[];
 }
 
 export type TemplateComponent = (props: TemplateProps) => React.ReactElement;

@@ -1,4 +1,5 @@
 import { tool } from 'ai';
+import { isMultiPlace, publicPlaces, resolveLocation } from '@/lib/locations/places';
 import { z } from 'zod';
 import { dbService } from '@/lib/supabase/db';
 import {
@@ -740,22 +741,27 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
       description:
         'Dias e horários de atendimento (tela Disponibilidade), com pausa, intervalo entre horários e folga entre atendimentos, ' +
         'os dias extras (datas abertas só naquele dia, fora do horário da semana), ' +
+        'os locais de atendimento (quem atende em mais de um lugar: em qual local fica cada dia), ' +
         'mais as regras de agendamento: antecedência mínima, até quantos dias a agenda fica aberta, confirmação, sinal e link de agendamento. ' +
         'Para horários LIVRES num dia, use checkAvailability.',
       parameters: z.object({}),
       execute: async () => {
-        const [rules, settings, prof, extraDays] = await Promise.all([
+        const [rules, settings, prof, extraDays, locations] = await Promise.all([
           dbService.getAvailabilityRulesByProfessional(professionalId),
           dbService.getSettingsByProfessional(professionalId).catch(() => null),
           dbService.getProfessionalById(professionalId),
           dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+          dbService.getLocationsByProfessional(professionalId).catch(() => []),
         ]);
+        const multiPlace = isMultiPlace(locations);
+        const localDe = (id: string | null | undefined) => (multiPlace ? resolveLocation(id, locations)?.name ?? '' : '');
         const dias = [1, 2, 3, 4, 5, 6, 0].map(wd => {
           const r = rules.find(x => x.weekday === wd);
           if (!r || !r.is_active) return { dia: WEEKDAYS[wd], atende: false };
           return compact({
             dia: WEEKDAYS[wd],
             atende: true,
+            local: localDe(r.location_id),
             das: hhmm(r.start_time),
             ate: hhmm(r.end_time),
             pausa: r.break_start && r.break_end ? `${hhmm(r.break_start)}–${hhmm(r.break_end)}` : '',
@@ -769,10 +775,13 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           dias_extras: extraDays.filter(e => e.date >= todayISO).slice(0, 30).map(e => compact({
             data: e.date,
             dia_semana: WEEKDAYS[weekdayOf(e.date)],
+            local: localDe(e.location_id),
             das: hhmm(e.start_time),
             ate: hhmm(e.end_time),
             pausa: e.break_start && e.break_end ? `${hhmm(e.break_start)}–${hhmm(e.break_end)}` : '',
           })),
+          // Vários locais (vazio = atende num lugar só, o endereço do cadastro).
+          locais: publicPlaces(locations, rules).map(p => compact({ nome: p.name, endereco: p.line, observacao: p.note ?? '', dias: p.daysLabel })),
           regras_de_agendamento: settings ? compact({
             confirmacao: settings.confirmation_mode === 'automatic' ? 'automática' : 'manual (ela confirma cada pedido)',
             antecedencia_minima_horas: settings.min_notice_hours,

@@ -2,8 +2,9 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AvailabilityRule } from '@/types/database';
-import { Save } from 'lucide-react';
+import { AvailabilityRule, ProfessionalLocation } from '@/types/database';
+import { MapPin, Save } from 'lucide-react';
+import { activeLocations, resolveLocation } from '@/lib/locations/places';
 import { useToast } from '../ui/Toast';
 import { PageHeader } from '../ui/PageHeader';
 import { updateAvailabilityAction } from '@/app/actions/professional';
@@ -11,6 +12,8 @@ import { updateAvailabilityAction } from '@/app/actions/professional';
 interface AvailabilityEditorProps {
   initialRules: AvailabilityRule[];
   professionalId: string;
+  /** Locais de atendimento. Com dois ou mais, cada dia ganha a escolha de onde. */
+  locations?: ProfessionalLocation[];
   /** Entra entre o cabeçalho e a semana, FORA do formulário (o cartão do dia
    *  extra tem formulário próprio, e formulário dentro de formulário não existe). */
   children?: React.ReactNode;
@@ -29,8 +32,11 @@ const WEEKDAYS = [
 export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
   initialRules,
   professionalId,
+  locations = [],
   children
 }) => {
+  const places = activeLocations(locations);
+  const multi = places.length >= 2;
   const router = useRouter();
   const { success, error } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -47,7 +53,8 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
         break_start: found.break_start ? found.break_start.substring(0, 5) : '12:00',
         break_end: found.break_end ? found.break_end.substring(0, 5) : '13:00',
         slot_interval_minutes: found.slot_interval_minutes || 30,
-        buffer_minutes: found.buffer_minutes || 15
+        buffer_minutes: found.buffer_minutes || 15,
+        location_id: found.location_id ?? null,
       };
     }
 
@@ -59,7 +66,8 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
       break_start: '12:00',
       break_end: '13:00',
       slot_interval_minutes: 30,
-      buffer_minutes: 15
+      buffer_minutes: 15,
+      location_id: null as string | null,
     };
   };
 
@@ -99,7 +107,10 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
           break_end: state.has_break ? `${state.break_end}:00` : null,
           slot_interval_minutes: state.slot_interval_minutes,
           buffer_minutes: state.buffer_minutes,
-          is_active: state.is_active
+          is_active: state.is_active,
+          // Só quem tem vários locais grava o local do dia — sempre explícito,
+          // para o dia não trocar de cidade se o principal mudar.
+          ...(multi ? { location_id: resolveLocation(state.location_id, places)?.id ?? null } : {}),
         };
       });
 
@@ -122,7 +133,9 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
       <PageHeader
         trail={['Expediente', `${Object.values(rulesState).filter(r => r.is_active).length} dia(s) ativo(s)`]}
         title="Horários de expediente"
-        description="Em quais dias você atende e em que faixas. O intervalo de almoço é bloqueado automaticamente na página pública."
+        description={multi
+          ? 'Em quais dias você atende, onde e em que faixas. O intervalo de almoço é bloqueado automaticamente na página pública.'
+          : 'Em quais dias você atende e em que faixas. O intervalo de almoço é bloqueado automaticamente na página pública.'}
       />
 
       {children}
@@ -133,7 +146,9 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
       {children && (
         <div className="mb-3">
           <h2 className="text-h3 text-heading">Horário da semana</h2>
-          <p className="text-body-sm text-n-600 mt-0.5">Vale para todas as semanas.</p>
+          <p className="text-body-sm text-n-600 mt-0.5">
+            {multi ? 'Vale para todas as semanas. Em cada dia, escolha o local.' : 'Vale para todas as semanas.'}
+          </p>
         </div>
       )}
 
@@ -170,6 +185,21 @@ export const AvailabilityEditor: React.FC<AvailabilityEditorProps> = ({
 
               {state.is_active ? (
                 <div className="flex-1 flex flex-col sm:flex-row flex-wrap items-start sm:items-center gap-6 text-caption text-n-700">
+                  {/* Onde (só com vários locais) */}
+                  {multi && (
+                    <label className="flex items-center gap-2 w-full sm:w-auto">
+                      <MapPin className="h-4 w-4 text-wine-700 shrink-0" aria-hidden />
+                      <span className="sr-only">Local de {day.label}</span>
+                      <select
+                        value={resolveLocation(state.location_id, places)?.id ?? ''}
+                        onChange={(e) => handleChange(day.value, 'location_id', e.target.value)}
+                        className="field-input py-1.5 font-semibold text-heading max-sm:flex-1 sm:w-auto sm:min-w-[11rem]"
+                      >
+                        {places.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                      </select>
+                    </label>
+                  )}
+
                   {/* Expediente */}
                   <div className="flex items-center gap-2">
                     <span className="mono-micro text-n-500">Expediente</span>

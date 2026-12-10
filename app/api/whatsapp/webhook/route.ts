@@ -1,4 +1,6 @@
 import { after } from 'next/server';
+import { isMultiPlace, locationIdForDate, publicPlaces, resolveLocation } from '@/lib/locations/places';
+import { locationIdForBooking } from '@/lib/locations/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { dbService } from '@/lib/supabase/db';
 import { sendWhatsAppText, phoneFromJid } from '@/lib/uazapi';
@@ -159,16 +161,40 @@ function formatClientAppointments(appts: Appointment[], todayStr: string): strin
   return '\n' + parts.join('\n');
 }
 
+/** Nome do local em que ela atende numa data (null = um lugar só ou dia fechado). */
+async function placeNameForDate(professionalId: string, iso: string): Promise<string | null> {
+  const locationId = await locationIdForBooking(professionalId, iso).catch(() => undefined);
+  if (!locationId) return null;
+  const locations = await dbService.getLocationsByProfessional(professionalId).catch(() => []);
+  return resolveLocation(locationId, locations)?.name ?? null;
+}
+
 /** Monta o resumo da agenda da profissional: expediente semanal + horários livres dos próximos 7 dias. */
 async function buildAgendaText(professionalId: string, shortestDuration: number): Promise<string> {
   try {
-    const rules = await dbService.getAvailabilityRulesByProfessional(professionalId);
+    const [rules, locations, extraDaysAll] = await Promise.all([
+      dbService.getAvailabilityRulesByProfessional(professionalId),
+      dbService.getLocationsByProfessional(professionalId).catch(() => []),
+      dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
+    ]);
+    // Vários locais: cada dia diz onde ela está, para o bot não mandar a
+    // cliente de Cerquilho para Laranjal.
+    const multiPlace = isMultiPlace(locations);
+    const at = (locationId: string | null | undefined) =>
+      multiPlace ? ` em ${resolveLocation(locationId, locations)?.name}` : '';
+    const atDate = (iso: string) =>
+      multiPlace ? ` em ${resolveLocation(locationIdForDate(iso, rules, extraDaysAll, locations), locations)?.name}` : '';
+    const placesText = multiPlace
+      ? `Atende em ${publicPlaces(locations, rules).length} locais: ${publicPlaces(locations, rules)
+          .map(p => `${p.name}${p.line ? ` (${p.line}${p.note ? `, ${p.note}` : ''})` : ''}${p.daysLabel ? ` às ${p.daysLabel}` : ''}`)
+          .join('; ')}. Sempre diga em qual local é o horário que você oferecer. `
+      : '';
     const expediente = rules
       .filter(r => r.is_active)
       .sort((a, b) => a.weekday - b.weekday)
       .map(r => {
         const br = r.break_start && r.break_end ? ` (pausa ${r.break_start.substring(0, 5)}–${r.break_end.substring(0, 5)})` : '';
-        return `${WEEKDAY_NAMES[r.weekday]}: ${r.start_time.substring(0, 5)}–${r.end_time.substring(0, 5)}${br}`;
+        return `${WEEKDAY_NAMES[r.weekday]}${at(r.location_id)}: ${r.start_time.substring(0, 5)}–${r.end_time.substring(0, 5)}${br}`;
       });
 
     const freeByDay: string[] = [];
@@ -180,24 +206,24 @@ async function buildAgendaText(professionalId: string, shortestDuration: number)
         const [y, mm, dd] = dateStr.split('-');
         const wd = WEEKDAY_NAMES[new Date(Number(y), Number(mm) - 1, Number(dd)).getDay()];
         const label = i === 0 ? 'hoje' : i === 1 ? 'amanhã' : `${dd}/${mm} (${wd})`;
-        freeByDay.push(`${label}: ${free.slice(0, 8).join(', ')}${free.length > 8 ? '…' : ''}`);
+        freeByDay.push(`${label}${atDate(dateStr)}: ${free.slice(0, 8).join(', ')}${free.length > 8 ? '…' : ''}`);
       }
     }
 
     // Dias extras: datas abertas fora do expediente da semana. Sem isto o bot
     // negaria a quarta avulsa por "só atender às segundas".
     const hojeIso = isoInSaoPaulo(0);
-    const extras = (await dbService.getExtraDaysByProfessional(professionalId).catch(() => []))
+    const extras = extraDaysAll
       .filter(e => e.date >= hojeIso)
       .slice(0, 10)
       .map(e => {
         const [y, mm, dd] = e.date.split('-');
         const wd = WEEKDAY_NAMES[new Date(Number(y), Number(mm) - 1, Number(dd)).getDay()];
-        return `${dd}/${mm} (${wd}): ${e.start_time.substring(0, 5)}–${e.end_time.substring(0, 5)}`;
+        return `${dd}/${mm} (${wd})${at(e.location_id)}: ${e.start_time.substring(0, 5)}–${e.end_time.substring(0, 5)}`;
       });
     const extrasText = extras.length ? ` Dias extras, abertos só nestas datas: ${extras.join('; ')}.` : '';
 
-    const expedienteText = (expediente.length ? `Expediente: ${expediente.join('; ')}.` : 'Expediente não configurado.') + extrasText;
+    const expedienteText = placesText + (expediente.length ? `Expediente: ${expediente.join('; ')}.` : 'Expediente não configurado.') + extrasText;
     const livresText = freeByDay.length
       ? `Horários livres nos próximos dias: ${freeByDay.join(' | ')}.`
       : 'Sem horários livres nos próximos 7 dias.';
@@ -387,7 +413,8 @@ async function processMessage(professionalId: string, secret: string | null, bod
           try {
             const slots = await getAvailableSlots(professionalId, data, svc.duration_minutes);
             const livres = slots.filter(s => s.isAvailable).map(s => s.time);
-            return { success: true, data, diaSemana: DIAS_SEMANA_TOOL[new Date(data + 'T12:00:00').getDay()], horarios_livres: livres, totalLivres: livres.length };
+            const local = await placeNameForDate(professionalId, data);
+            return { success: true, data, diaSemana: DIAS_SEMANA_TOOL[new Date(data + 'T12:00:00').getDay()], ...(local ? { local } : {}), horarios_livres: livres, totalLivres: livres.length };
           } catch {
             return { success: false, error: 'Erro ao consultar horários.' };
           }
@@ -407,7 +434,7 @@ async function processMessage(professionalId: string, secret: string | null, bod
           if (!svc) return { success: false, error: 'Serviço não encontrado.' };
           const dias = Math.min(quantidadeDias || 7, 14);
           const [y, m, d] = dataInicio.split('-').map(Number);
-          const results: { data: string; diaSemana: string; horarios: string[] }[] = [];
+          const results: { data: string; diaSemana: string; local?: string; horarios: string[] }[] = [];
 
           for (let i = 0; i < dias; i++) {
             const date = new Date(y, m - 1, d + i);
@@ -418,7 +445,8 @@ async function processMessage(professionalId: string, secret: string | null, bod
               if (periodo === 'manha') livres = livres.filter(t => t < '12:00');
               else if (periodo === 'tarde') livres = livres.filter(t => t >= '12:00');
               if (livres.length > 0) {
-                results.push({ data: iso, diaSemana: DIAS_SEMANA_TOOL[date.getDay()], horarios: livres });
+                const local = await placeNameForDate(professionalId, iso);
+                results.push({ data: iso, diaSemana: DIAS_SEMANA_TOOL[date.getDay()], ...(local ? { local } : {}), horarios: livres });
               }
             } catch {}
           }

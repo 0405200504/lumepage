@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { headers } from 'next/headers';
 import { dbService } from '@/lib/supabase/db';
 import { SiteRenderer } from '@/components/site/SiteRenderer';
+import { publicPlaces, type PublicPlace } from '@/lib/locations/places';
 import type { PublicService } from '@/components/site/types';
 import { normalizeConfig } from '@/lib/site/config';
 import { getTemplateMeta } from '@/lib/site/templates';
@@ -38,6 +39,7 @@ interface Loaded {
   config: SiteConfig;
   templateId: string;
   services: PublicService[];
+  places: PublicPlace[];
 }
 
 /**
@@ -62,11 +64,16 @@ async function loadSite(rawSlug: string): Promise<Loaded | null> {
   const templateId = getTemplateMeta(site.template_id).id;
   const config = normalizeConfig(site.published_config, templateId, professional);
 
-  const services = toPublicServices(
-    await dbService.getServicesByProfessional(professional.id).catch(() => []),
-  );
+  const [allServices, locations, rules] = await Promise.all([
+    dbService.getServicesByProfessional(professional.id).catch(() => []),
+    dbService.getLocationsByProfessional(professional.id).catch(() => []),
+    dbService.getAvailabilityRulesByProfessional(professional.id).catch(() => []),
+  ]);
+  const services = toPublicServices(allServices);
+  // Vários locais: lidos da agenda ao abrir, como os serviços.
+  const places = publicPlaces(locations, rules);
 
-  return { professional, config, templateId, services };
+  return { professional, config, templateId, services, places };
 }
 
 /** URL absoluta do próprio app (para as imagens de Open Graph). */
@@ -129,7 +136,7 @@ export default async function PublicSitePage({ params }: PageProps) {
   const loaded = await loadSite(slug);
   if (!loaded) notFound();
 
-  const { professional, config, templateId, services } = loaded;
+  const { professional, config, templateId, services, places } = loaded;
 
   return (
     <>
@@ -145,6 +152,7 @@ export default async function PublicSitePage({ params }: PageProps) {
         templateId={templateId}
         config={config}
         services={services}
+        places={places}
       />
     </>
   );

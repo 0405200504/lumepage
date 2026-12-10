@@ -19,6 +19,7 @@ import { slugLivre } from '@/lib/auth/onboarding';
 import { normalizeWhatsapp } from '@/lib/whatsapp';
 import { validateSlug } from '@/lib/site/slug';
 import { normalizeBookingFont } from '@/lib/booking/fonts';
+import { locationIdForBooking } from '@/lib/locations/server';
 
 /**
  * Valida se a sessão atual é do profissional dono da informação ou do Super Admin.
@@ -115,9 +116,17 @@ export async function updateAvailabilityAction(professionalId: string, rules: Om
       return { success: false, error: 'Não autorizado.' };
     }
 
+    // Local de cada dia (quem atende em vários lugares). Só vale id de local
+    // DESTA profissional; conta de um lugar só não manda nem grava a coluna.
+    const sendsLocation = rules.some(r => r.location_id !== undefined);
+    const ownLocations = sendsLocation
+      ? new Set((await dbService.getLocationsByProfessional(professionalId).catch(() => [])).map(l => l.id))
+      : new Set<string>();
+
     const results = [];
     for (const rule of rules) {
       const res = await dbService.upsertAvailabilityRule({
+        ...(sendsLocation ? { location_id: rule.location_id && ownLocations.has(rule.location_id) ? rule.location_id : null } : {}),
         professional_id: professionalId,
         weekday: rule.weekday,
         start_time: rule.start_time,
@@ -237,8 +246,12 @@ export async function updateAppointmentAction(
     if (isDemo(professionalId)) return { success: true };
     if (!await authorizeAction(professionalId)) return { success: false, error: 'Não autorizado.' };
 
+    // Remarcou para outro dia: o local passa a ser o do dia novo.
+    const newLocation = patch.date ? await locationIdForBooking(professionalId, patch.date) : undefined;
+
     const result = await dbService.updateAppointment(appointmentId, {
       ...(patch.date && { date: patch.date }),
+      ...(newLocation !== undefined && { location_id: newLocation }),
       ...(patch.startTime && { start_time: patch.startTime }),
       ...(patch.endTime && { end_time: patch.endTime }),
       ...(patch.serviceId && { service_id: patch.serviceId }),

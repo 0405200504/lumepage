@@ -34,6 +34,8 @@ export function fillTemplate(
     profissional?: string;
     preco?: string;
     forma_pagamento?: string;
+    /** Onde vai ser o atendimento (lib/locations/places → placeForMessage). */
+    local?: string;
   },
   customVars?: Record<string, string> | null
 ): string {
@@ -45,7 +47,11 @@ export function fillTemplate(
     .replace(/\{motivo\}/g, vars.motivo ?? '')
     .replace(/\{profissional\}/g, vars.profissional ?? '')
     .replace(/\{preco\}/g, vars.preco ?? '')
-    .replace(/\{forma_pagamento\}/g, vars.forma_pagamento ?? '');
+    .replace(/\{forma_pagamento\}/g, vars.forma_pagamento ?? '')
+    // Onde vai ser o atendimento: o local do dia (quem atende em vários lugares)
+    // ou o endereço do cadastro. Sem endereço, fica para uma variável própria
+    // dela chamada {local}, se existir (criada antes de a variável nascer).
+    .replace(/\{local\}/g, (m) => vars.local || (customVars?.local ? m : ''));
 
   if (customVars) {
     for (const [key, val] of Object.entries(customVars)) {
@@ -62,7 +68,9 @@ const DEFAULT_REMINDER =
 /** Monta a URL wa.me com a mensagem de lembrete pronta para o agendamento. */
 export function buildReminderLink(
   appointment: Appointment,
-  template?: string
+  template?: string,
+  /** {local}: onde vai ser o atendimento (lib/locations/places → placeForMessage). */
+  local?: string,
 ): string {
   const phone = normalizeWhatsapp(appointment.client_whatsapp);
   const msg = fillTemplate(template || DEFAULT_REMINDER, {
@@ -70,6 +78,7 @@ export function buildReminderLink(
     servico: appointment.service?.name || 'seu procedimento',
     data: formatDateBR(appointment.date),
     horario: appointment.start_time?.substring(0, 5),
+    local,
   });
   return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
 }

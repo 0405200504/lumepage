@@ -12,6 +12,7 @@
  */
 
 import React, { useState } from 'react';
+import type { PublicPlace } from '@/lib/locations/places';
 import {
   Palette, Camera, UserRound, Link2, SlidersHorizontal, Copy, Check, ExternalLink,
   Rocket, EyeOff, Loader2, AlertTriangle, Instagram, ChevronRight, FlaskConical,
@@ -39,6 +40,7 @@ export interface SimpleHomeProps {
   status: SiteStatus;
   publicUrl: string;
   services: PublicService[];
+  places?: PublicPlace[];
   professionalId: string;
   isDemo?: boolean;
   saving: boolean;
@@ -71,7 +73,7 @@ function essentialsFrom(c: SiteConfig): EssentialsValue {
 
 export function SimpleHome(p: SimpleHomeProps) {
   const {
-    config, templateId, status, publicUrl, services, professionalId, isDemo,
+    config, templateId, status, publicUrl, services, places = [], professionalId, isDemo,
     saving, publishing, hasUnpublished, blocker, checklist, set, applyLook,
     onPublish, onUnpublish, onOpenAdvanced, onError,
   } = p;
@@ -240,7 +242,7 @@ export function SimpleHome(p: SimpleHomeProps) {
           </div>
           <div className="p-4">
             <PreviewFrame device="mobile" fontsHref={getFontPair(config.theme.fontPair).href} canvaMode={false}>
-              <SiteRenderer slug="" templateId={templateId} config={config} services={services} preview />
+              <SiteRenderer slug="" templateId={templateId} config={config} services={services} places={places} preview />
             </PreviewFrame>
           </div>
         </div>

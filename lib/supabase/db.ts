@@ -5,7 +5,7 @@ import {
   TimeBlock, Setting, Client, Appointment, AppointmentStatus,
   Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
   WhatsAppSettings, WhatsAppConversation, GoogleCalendarConnection,
-  AnamnesisForm, AnamnesisResponse, ExtraDay, Product, ProductSale
+  AnamnesisForm, AnamnesisResponse, ExtraDay, Product, ProductSale, ProfessionalLocation
 } from '@/types/database';
 import type { ProfessionalSite, SiteConfig, SiteStatus } from '@/types/site';
 import { syncAppointmentToGoogle } from '@/lib/google/calendar';
@@ -41,6 +41,26 @@ function isMissingColumn(error: { code?: string; message?: string } | null): boo
 /** Colunas de professionals que dependem de migração manual. Se o banco ainda
  *  não as tem, a escrita repete sem elas em vez de derrubar a operação. */
 const OPTIONAL_PRO_COLUMNS = ['onboarding_completed_at', 'tour_completed_at'] as const;
+
+export const LOCATIONS_MIGRATION_HINT = 'Os vários locais ainda não foram ativados nesta conta. Rode supabase/migration_v53_locations.sql no Supabase.';
+
+/**
+ * Grava repetindo sem `location_id` se a coluna ainda não existe (migração v53
+ * pendente): quem atende num lugar só não pode ficar sem salvar a agenda por
+ * causa de um recurso que nem usa.
+ */
+async function withoutLocationIfMissing<T>(
+  data: Record<string, unknown>,
+  write: (row: Record<string, unknown>) => PromiseLike<{ data: T; error: { code?: string; message?: string } | null }>,
+): Promise<{ data: T; error: { code?: string; message?: string } | null }> {
+  const first = await write(data);
+  if (first.error && 'location_id' in data && isMissingColumn(first.error)) {
+    if (data.location_id) console.warn('[locais] coluna location_id ausente — rode supabase/migration_v53_locations.sql');
+    const { location_id: _drop, ...rest } = data;
+    return write(rest);
+  }
+  return first;
+}
 
 const PRODUCTS_MIGRATION_HINT = 'Os produtos ainda não foram ativados nesta conta. Rode supabase/migration_v52_products.sql no Supabase.';
 
@@ -437,11 +457,8 @@ export const dbService = {
 
   upsertAvailabilityRule: async (data: Partial<AvailabilityRule> & { professional_id: string; weekday: number }): Promise<AvailabilityRule> => {
     if (isSupabaseConfigured) {
-      const { data: result, error } = await getDb()
-        .from('availability_rules')
-        .upsert(data, { onConflict: 'professional_id,weekday' })
-        .select()
-        .single();
+      const { data: result, error } = await withoutLocationIfMissing<AvailabilityRule>(data, row =>
+        getDb().from('availability_rules').upsert(row, { onConflict: 'professional_id,weekday' }).select().single());
       if (error) throw error;
       return result;
     }
@@ -509,11 +526,8 @@ export const dbService = {
   // Uma data só tem um dia extra: abrir de novo a mesma data troca o horário.
   upsertExtraDay: async (data: Omit<ExtraDay, 'id' | 'created_at'>): Promise<ExtraDay> => {
     if (isSupabaseConfigured) {
-      const { data: result, error } = await getDb()
-        .from('availability_extra_days')
-        .upsert(data, { onConflict: 'professional_id,date' })
-        .select()
-        .single();
+      const { data: result, error } = await withoutLocationIfMissing<ExtraDay>(data, row =>
+        getDb().from('availability_extra_days').upsert(row, { onConflict: 'professional_id,date' }).select().single());
       if (error) {
         if (isMissingTable(error)) throw new Error('O dia extra ainda não foi ativado nesta conta. Rode supabase/migration_v51_extra_days.sql no Supabase.');
         throw error;
@@ -534,6 +548,55 @@ export const dbService = {
       return true;
     }
     return mockDb.deleteExtraDay(id);
+  },
+
+  // ===================== LOCAIS DE ATENDIMENTO (vários lugares) — migração v53 =====================
+  // Sem a tabela, a leitura devolve [] = "atende num lugar só", como sempre foi.
+  getLocationsByProfessional: async (profId: string): Promise<ProfessionalLocation[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('professional_locations')
+        .select('*')
+        .eq('professional_id', profId)
+        .order('position')
+        .order('created_at');
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getLocationsByProfessional(profId);
+  },
+
+  upsertLocation: async (data: Partial<ProfessionalLocation> & { professional_id: string; name: string }): Promise<ProfessionalLocation> => {
+    if (isSupabaseConfigured) {
+      const row = { ...data, updated_at: new Date().toISOString() };
+      // Com id: só atualiza se o local for DESTA profissional (sem upsert cego por id).
+      const q = data.id
+        ? getDb().from('professional_locations').update(row).eq('id', data.id).eq('professional_id', data.professional_id).select().single()
+        : getDb().from('professional_locations').insert(row).select().single();
+      const { data: result, error } = await q;
+      if (error) {
+        if (isMissingTable(error)) throw new Error(LOCATIONS_MIGRATION_HINT);
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.upsertLocation(data);
+  },
+
+  deleteLocation: async (id: string, professionalId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb()
+        .from('professional_locations')
+        .delete()
+        .eq('id', id)
+        .eq('professional_id', professionalId);
+      if (error && !isMissingTable(error)) throw error;
+      return true;
+    }
+    return mockDb.deleteLocation(id, professionalId);
   },
 
   // Settings
@@ -865,8 +928,16 @@ export const dbService = {
         });
 
         if (!claimErr && claimed) {
-          syncAppointmentToGoogle(data.professional_id, claimed as Appointment, 'create').catch(() => {});
-          return claimed as Appointment;
+          let row = claimed as Appointment;
+          // A função da trava (v31) não conhece o local: grava logo depois.
+          if (data.location_id) {
+            const { data: withPlace, error: placeErr } = await clientAdmin
+              .from('appointments').update({ location_id: data.location_id }).eq('id', row.id).select().maybeSingle();
+            if (!placeErr && withPlace) row = withPlace as Appointment;
+            else if (placeErr && !isMissingColumn(placeErr)) console.warn('[locais] gravar local do agendamento:', placeErr.message);
+          }
+          syncAppointmentToGoogle(data.professional_id, row, 'create').catch(() => {});
+          return row;
         }
         // Outra cliente levou o horário no meio do caminho.
         if (claimErr && /LUME_SLOT_TAKEN/.test(claimErr.message || '')) throw new SlotTakenError();
@@ -875,9 +946,7 @@ export const dbService = {
         if (claimErr) warnMigration('lume_claim_slot (migração v31)');
       }
 
-      const { data: appointment, error: appErr } = await clientAdmin
-        .from('appointments')
-        .insert({
+      const { data: appointment, error: appErr } = await withoutLocationIfMissing<Appointment>({
           professional_id: data.professional_id,
           service_id: data.service_id,
           service_ids: data.service_ids && data.service_ids.length ? data.service_ids : null,
@@ -891,9 +960,8 @@ export const dbService = {
           status: 'pending',
           notes: data.notes,
           payment_method: data.payment_method ?? null,
-        })
-        .select()
-        .single();
+          ...(data.location_id ? { location_id: data.location_id } : {}),
+        }, row => clientAdmin.from('appointments').insert(row).select().single());
       if (appErr) throw appErr;
 
       // Fire-and-forget: sincronizar com Google Calendar
@@ -941,7 +1009,7 @@ export const dbService = {
 
   updateAppointment: async (
     id: string,
-    patch: Partial<Pick<Appointment, 'date' | 'start_time' | 'end_time' | 'service_id' | 'service_ids' | 'notes' | 'status' | 'payment_method'>>,
+    patch: Partial<Pick<Appointment, 'date' | 'start_time' | 'end_time' | 'service_id' | 'service_ids' | 'notes' | 'status' | 'payment_method' | 'location_id'>>,
     professionalId?: string
   ): Promise<Appointment | null> => {
     if (isSupabaseConfigured) {

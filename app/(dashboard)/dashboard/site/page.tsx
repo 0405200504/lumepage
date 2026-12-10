@@ -1,4 +1,5 @@
 import React from 'react';
+import { publicPlaces } from '@/lib/locations/places';
 import { headers } from 'next/headers';
 import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
@@ -41,11 +42,13 @@ export default async function MinhaPaginaPage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [professional, site, allServices, base] = await Promise.all([
+  const [professional, site, allServices, base, locations, rules] = await Promise.all([
     dbService.getProfessionalById(professionalId),
     dbService.getProfessionalSite(professionalId).catch(() => null),
     dbService.getServicesByProfessional(professionalId).catch(() => []),
     appUrl(),
+    dbService.getLocationsByProfessional(professionalId).catch(() => []),
+    dbService.getAvailabilityRulesByProfessional(professionalId).catch(() => []),
   ]);
 
   // MESMO recorte da página pública (mesma função): o preview do editor não
@@ -76,6 +79,7 @@ export default async function MinhaPaginaPage() {
       initialStatus={site?.status ?? 'draft'}
       exists={!!site}
       services={services}
+      places={publicPlaces(locations, rules)}
       appUrl={base}
       isDemo={isDemo(professionalId)}
       initialHasUnpublished={hasUnpublished}
