@@ -49,7 +49,11 @@ export interface AccountStateResult {
   hasAccess: boolean;
 }
 
-const PLAN_LABEL: Record<string, string> = { start: 'Start', pro: 'Pro', premium: 'Premium' };
+/**
+ * Plano único desde 10/12/2026: quem compra hoje fica com `pro`, mostrado como
+ * "Lume". Start e Premium são assinaturas antigas que ainda renovam.
+ */
+const PLAN_LABEL: Record<string, string> = { start: 'Start (antigo)', pro: 'Lume', premium: 'Premium (antigo)' };
 
 export function accountState(p: AccountStateInput, now = new Date()): AccountStateResult {
   const planLabel = p.subscription_plan ? PLAN_LABEL[p.subscription_plan] ?? p.subscription_plan : 'Legada';

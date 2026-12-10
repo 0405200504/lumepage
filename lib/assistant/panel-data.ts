@@ -12,10 +12,7 @@ import {
   productStats, projectionForMonth, receivablesAging, serviceStats, topClientsBySpend, type DateRange,
 } from '@/lib/analytics';
 import { formatServiceNames, resolveAppointmentServices } from '@/lib/appointments/services';
-import { professionalCan } from '@/lib/subscription/guard';
-import {
-  CAPABILITY_LABEL, PLAN_LABEL, planEnforced, requiredPlan, resolvePlan, type Capability,
-} from '@/lib/subscription/entitlements';
+import { PLAN_LABEL, resolvePlan } from '@/lib/subscription/entitlements';
 import type { AnamnesisResponse, Appointment, AppointmentStatus, FixedExpense, Service, WaitlistStatus } from '@/types/database';
 
 /**
@@ -73,15 +70,6 @@ function compact<T extends Record<string, unknown>>(o: T): Partial<T> {
   return Object.fromEntries(
     Object.entries(o).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)),
   ) as Partial<T>;
-}
-
-/** Recurso de plano pago: devolve o aviso para a Ana explicar, ou null se liberado. */
-async function blockedBy(professionalId: string, capability: Capability) {
-  if (await professionalCan(professionalId, capability)) return null;
-  return {
-    disponivel: false,
-    motivo: `O recurso "${CAPABILITY_LABEL[capability]}" faz parte do plano ${PLAN_LABEL[requiredPlan(capability)]}.`,
-  };
 }
 
 /** Produtos vendidos (requer a migração v52; sem ela, lista vazia). */
@@ -425,8 +413,6 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         to: z.string().optional().describe('Data final, YYYY-MM-DD'),
       }),
       execute: async ({ period, from, to }) => {
-        const blocked = await blockedBy(professionalId, 'sales');
-        if (blocked) return blocked;
         const [{ appointments, services, byId }, productSales] = await Promise.all([
           loadCore(professionalId), loadProductSales(professionalId),
         ]);
@@ -810,8 +796,6 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         to: z.string().optional().describe('Data final, YYYY-MM-DD'),
       }),
       execute: async ({ from, to }) => {
-        const blocked = await blockedBy(professionalId, 'blocks');
-        if (blocked) return blocked;
         const start = from || todayISO;
         const end = to || addDaysISO(todayISO, 90);
         const rows = (await dbService.getTimeBlocksByProfessional(professionalId))
@@ -838,8 +822,6 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
         all: z.boolean().optional().describe('true = inclui as já agendadas e canceladas'),
       }),
       execute: async ({ all }) => {
-        const blocked = await blockedBy(professionalId, 'waitlist');
-        if (blocked) return blocked;
         const rows = (await dbService.getWaitlistByProfessional(professionalId))
           .filter(e => all || e.status === 'waiting' || e.status === 'contacted' || e.status === 'no_response');
         return {
@@ -887,7 +869,7 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
     getAccountInfo: tool({
       description:
         'Dados da conta: nome, marca, plano e assinatura, link de agendamento, Minha Página (publicada ou não), ' +
-        'WhatsApp (robô e mensagens automáticas ligadas) e contatos do perfil.',
+        'WhatsApp (conectado e mensagens automáticas ligadas) e contatos do perfil.',
       parameters: z.object({}),
       execute: async () => {
         const [prof, site, wa] = await Promise.all([
@@ -896,13 +878,10 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           dbService.getWhatsAppSettings(professionalId).catch(() => null),
         ]);
         if (!prof) return { erro: 'Conta não encontrada.' };
-        // Conta antiga ou em teste tem tudo liberado: dizer "Start" ali seria mentir.
-        const enforced = planEnforced({ createdAt: prof.created_at, status: prof.subscription_status });
-        const plano = enforced
-          ? PLAN_LABEL[resolvePlan(prof.subscription_plan)]
-          : prof.subscription_status === 'trialing'
-            ? 'teste grátis, com todos os recursos liberados'
-            : 'conta antiga, com todos os recursos liberados';
+        // Um plano só, com tudo liberado; muda apenas se está em teste ou assinando.
+        const plano = prof.subscription_status === 'trialing'
+          ? 'teste grátis, com todos os recursos liberados'
+          : `${PLAN_LABEL[resolvePlan(prof.subscription_plan)]}, com todos os recursos liberados`;
         const automacoes = wa ? [
           wa.automation_booking_enabled && 'confirmação logo depois do agendamento',
           wa.automation_5days_enabled && `lembrete 5 dias antes (${hhmm(wa.automation_5days_time)})`,
@@ -921,7 +900,6 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
           minha_pagina: site && prof.slug ? { publicada: true, link: `${appUrl()}/${prof.slug}` } : { publicada: false },
           whatsapp: compact({
             conectado: !!(wa?.uazapi_url && wa?.uazapi_token),
-            robo_respondendo_clientes: wa?.bot_enabled ?? false,
             mensagens_automaticas_ligadas: automacoes,
           }),
           contato: compact({

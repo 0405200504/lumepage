@@ -6,15 +6,20 @@ import { spring } from "@/lib/lp/motion";
 import Reveal from "./Reveal";
 import Sparkle from "./Sparkle";
 import Button from "./Button";
-import { checkoutLink, type CheckoutIdentity, type PlanoId } from "@/lib/lp/site";
+import { PLANO, checkoutLink, type CheckoutIdentity } from "@/lib/lp/site";
 
 /**
- * Toggle mensal/anual + os três cartões de plano.
+ * Toggle mensal/anual + o cartão do plano único.
  *
- * Vive aqui, e não dentro da seção da LP, porque a MESMA grade aparece em dois
+ * A Lume tem UM plano, com tudo liberado: a pessoa escolhe só como paga. O
+ * anual é a oferta principal (já nasce selecionado) e o mensal existe para
+ * ancorar: custa mais por mês, e o cartão mostra quanto se economiza no anual.
+ *
+ * Vive aqui, e não dentro da seção da LP, porque o MESMO cartão aparece em dois
  * lugares: na página de vendas (components/lp/Pricing.tsx) e no paywall de
- * trial vencido (components/subscription/PlanosOverlay.tsx). Um componente só
- * garante que preço, texto e ordem nunca divirjam entre a venda e a cobrança.
+ * teste vencido (components/subscription/PlanosOverlay.tsx). Um componente só
+ * garante que preço e texto nunca divirjam entre a venda e a cobrança. Os
+ * valores moram em `PLANO` (lib/lp/site.ts), junto dos links da Hubla.
  *
  * Depende dos tokens da LP (bordo, offwhite, grafite, rose) e das classes
  * `.grain`/`.accent`/`font-sora` — quem renderiza precisa estar dentro de uma
@@ -24,68 +29,22 @@ import { checkoutLink, type CheckoutIdentity, type PlanoId } from "@/lib/lp/site
  * comprando, pro webhook da Hubla achar a conta na hora de liberar o acesso.
  *
  * `animate` liga a entrada ao rolar (o comportamento da página de vendas).
- * O paywall passa `false`: lá a grade é a tela inteira e já nasce visível —
+ * O paywall passa `false`: lá o cartão é a tela inteira e já nasce visível —
  * cartão que começa em opacity 0 esperando JS é cartão que pode não aparecer.
  */
 
-type Plano = {
-  id: PlanoId;
-  nome: string;
-  anual: number;
-  mensal: number;
-  economiaAno: number;
-  para: string;
-  recursos: string[];
-  heranca?: string;
-  destaque?: boolean;
-  selo?: string;
-};
-
-const planos: Plano[] = [
-  {
-    id: "start",
-    nome: "Start",
-    anual: 39,
-    mensal: 49,
-    economiaAno: 120,
-    para: "Pra quem quer parar de perder cliente no direct hoje.",
-    recursos: [
-      "Página pública de agendamento (seu link na bio)",
-      "Horários gerados automaticamente",
-      "Serviços ilimitados",
-      "Lista de clientes",
-      "Lembretes por WhatsApp",
-      "Financeiro básico",
-    ],
-  },
-  {
-    id: "pro",
-    nome: "Pro",
-    anual: 79,
-    mensal: 99,
-    economiaAno: 240,
-    para: "Pra quem já tem movimento e quer encher os horários vazios.",
-    heranca: "Tudo do Start, mais:",
-    recursos: [
-      "Lista de espera (buraco na agenda vira agendamento)",
-      "Bloqueios e folgas",
-      "Módulo de Vendas",
-      "Financeiro completo",
-      "Disparos no WhatsApp (até 10 mensagens por dia)",
-    ],
-    destaque: true,
-    selo: "Menos de R$ 2,70 por dia. Um café.",
-  },
-  {
-    id: "premium",
-    nome: "Premium",
-    anual: 149,
-    mensal: 179,
-    economiaAno: 360,
-    para: "Pra clínica que trata a base de clientes como ativo.",
-    heranca: "Tudo do Pro, mais:",
-    recursos: ["Disparos no WhatsApp ilimitados", "Suporte prioritário"],
-  },
+/** Tudo o que a assinatura entrega. Só o que existe no painel hoje. */
+const RECURSOS = [
+  "Minha Página: seu site e link da bio, com modelos prontos",
+  "Agendamento online 24h, só nos horários que você tem livres",
+  "Serviços ilimitados e mais de um local de atendimento",
+  "Agenda, lista de espera, bloqueios e folgas",
+  "WhatsApp conectado: confirmação, lembretes e mensagem para quem sumiu, tudo automático",
+  "As conversas do seu WhatsApp dentro do painel",
+  "Contatos, aniversários e fichas de anamnese",
+  "Financeiro completo, vendas, produtos e taxas da maquininha",
+  "Ana, sua assistente: pergunte por texto ou voz como vai o seu negócio",
+  "Aviso no celular a cada novo agendamento e resumo do dia",
 ];
 
 function Check({ light = false }: { light?: boolean }) {
@@ -177,9 +136,10 @@ export default function PricingPlans({
 }) {
   const [anual, setAnual] = useState(true);
   const calmo = useReducedMotion();
-  // A grade aparece na venda E no paywall; id próprio evita que duas pílulas
+  // O cartão aparece na venda E no paywall; id próprio evita que duas pílulas
   // com o mesmo nome tentem virar a mesma.
   const pilula = `lp-periodo-${useId()}`;
+  const preco = anual ? PLANO.anualPorMes : PLANO.mensal;
 
   return (
     <>
@@ -188,7 +148,7 @@ export default function PricingPlans({
         <div className="mt-10 flex justify-center">
           <div
             role="group"
-            aria-label="Escolha a periodicidade do plano"
+            aria-label="Escolha como pagar"
             className="inline-flex items-center gap-1 rounded-full border border-rose/60 bg-lp-cream p-1"
           >
             <Periodo
@@ -208,141 +168,101 @@ export default function PricingPlans({
               Anual
               <span className={anual ? "text-rose" : "text-bordo"}>
                 {" "}
-                — economize até 2 meses
+                — economize R$ {PLANO.economiaAno}
               </span>
             </Periodo>
           </div>
         </div>
       </Entra>
 
-      {/* cards */}
-      <div className="mt-12 grid items-stretch gap-5 lg:grid-cols-3">
-        {planos.map((p, i) => {
-          const preco = anual ? p.anual : p.mensal;
-          const dark = p.destaque;
+      {/* o cartão do plano */}
+      <Entra animate={animate} delay={0.1}>
+        <div className="grain relative mx-auto mt-10 grid max-w-5xl overflow-hidden rounded-[2rem] bg-gradient-to-br from-bordo to-bordo-deep text-offwhite shadow-lp-glow lg:grid-cols-[0.9fr_1.1fr]">
+          {/* preço e botão */}
+          <div className="flex flex-col p-7 sm:p-10">
+            <p className="inline-flex items-center gap-2 font-sora text-xs font-semibold uppercase tracking-[0.25em] text-rose">
+              <Sparkle size={12} />
+              Plano {PLANO.nome}
+            </p>
 
-          return (
-            <Entra key={p.nome} animate={animate} delay={i * 0.1}>
-              <div
-                className={`grain relative flex h-full flex-col overflow-hidden rounded-[2rem] p-7 sm:p-8 ${
-                  dark
-                    ? "bg-gradient-to-br from-bordo to-bordo-deep text-offwhite shadow-lp-glow lg:-mt-4 lg:pb-12"
-                    : "border border-rose/50 bg-lp-cream"
-                }`}
+            <p className="mt-4 font-sora text-lg font-medium leading-snug text-offwhite">
+              Tudo o que a Lume tem, liberado.{" "}
+              <span className="text-offwhite/70">Um plano só, sem versão mais cara escondida.</span>
+            </p>
+
+            <div className="mt-7 flex items-end gap-1.5">
+              <span className="pb-2 font-sora text-lg font-medium text-offwhite/80">R$</span>
+              <span className="font-sora text-[3.5rem] font-semibold leading-none tracking-tight text-offwhite">
+                {preco}
+              </span>
+              <span className="pb-2 text-sm text-offwhite/70">/mês</span>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-offwhite/70">
+              {anual ? (
+                <>
+                  no plano anual, em 12x · R$ {PLANO.anualTotal} por ano
+                </>
+              ) : (
+                <>
+                  no plano mensal · no anual sai R$ {PLANO.anualPorMes} por mês
+                </>
+              )}
+            </p>
+
+            <p className="mt-5 self-start rounded-2xl bg-offwhite/12 px-4 py-2 text-[0.8125rem] font-semibold leading-snug text-rose">
+              {anual ? (
+                <>Você economiza R$ {PLANO.economiaAno} por ano</>
+              ) : (
+                <>
+                  No anual você economiza R$ {PLANO.economiaAno} por ano.{" "}
+                  <button
+                    type="button"
+                    onClick={() => setAnual(true)}
+                    className="inline underline underline-offset-4 hover:text-offwhite"
+                  >
+                    Ver o anual
+                  </button>
+                </>
+              )}
+            </p>
+
+            <div className="mt-8 lg:mt-auto lg:pt-10">
+              <Button
+                href={checkoutLink(anual, identity)}
+                className="w-full bg-offwhite !text-bordo hover:bg-lp-cream"
               >
-                {dark && (
-                  <span className="absolute right-6 top-7 inline-flex items-center gap-1.5 rounded-full bg-offwhite/15 px-3 py-1 text-[0.6875rem] font-semibold uppercase tracking-[0.15em] text-rose">
-                    <Sparkle size={11} />
-                    Mais escolhido
-                  </span>
-                )}
-
-                <p
-                  className={`font-sora text-xs font-semibold uppercase tracking-[0.25em] ${
-                    dark ? "text-rose" : "text-bordo"
-                  }`}
-                >
-                  {p.nome}
+                Assinar a Lume
+              </Button>
+              <p className="mt-3 text-center text-xs text-offwhite/60">
+                {anual
+                  ? "Pagamento anual, em até 12x no cartão"
+                  : "Cobrança mensal · Cancela quando quiser"}
+              </p>
+              {anual && (
+                <p className="mt-2 text-center text-xs font-medium text-rose">
+                  Menos de R$ 2,70 por dia. Um café.
                 </p>
+              )}
+            </div>
+          </div>
 
-                <div className="mt-5 flex items-end gap-1.5">
-                  <span
-                    className={`font-sora text-[2.75rem] font-semibold leading-none ${
-                      dark ? "text-offwhite" : "text-grafite"
-                    }`}
-                  >
-                    R$ {preco}
-                  </span>
-                  <span
-                    className={`pb-1.5 text-sm ${
-                      dark ? "text-offwhite/70" : "text-grafite/55"
-                    }`}
-                  >
-                    /mês
-                  </span>
-                </div>
-
-                <p
-                  className={`mt-2 text-xs leading-relaxed ${
-                    dark ? "text-offwhite/65" : "text-grafite/55"
-                  }`}
-                >
-                  {anual ? (
-                    <>
-                      no plano anual · R$ {p.mensal} no mensal · economia de R${" "}
-                      {p.economiaAno} por ano
-                    </>
-                  ) : (
-                    <>
-                      no plano mensal · R$ {p.anual} no anual · economize R${" "}
-                      {p.economiaAno} por ano
-                    </>
-                  )}
-                </p>
-
-                <p
-                  className={`mt-5 border-t pt-5 font-sora text-[0.9375rem] font-medium leading-snug ${
-                    dark
-                      ? "border-offwhite/15 text-offwhite"
-                      : "border-rose/50 text-grafite"
-                  }`}
-                >
-                  {p.para}
-                </p>
-
-                <ul className="mt-6 flex-1 space-y-3">
-                  {p.heranca && (
-                    <li
-                      className={`text-[0.8125rem] font-semibold uppercase tracking-[0.12em] ${
-                        dark ? "text-rose" : "text-bordo"
-                      }`}
-                    >
-                      {p.heranca}
-                    </li>
-                  )}
-                  {p.recursos.map((r) => (
-                    <li key={r} className="flex items-start gap-2.5">
-                      <Check light={dark} />
-                      <span
-                        className={`text-[0.9375rem] leading-relaxed ${
-                          dark ? "text-offwhite/90" : "text-grafite/75"
-                        }`}
-                      >
-                        {r}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="mt-8">
-                  <Button
-                    href={checkoutLink(p.id, anual, identity)}
-                    className={`w-full ${
-                      dark ? "bg-offwhite !text-bordo hover:bg-lp-cream" : ""
-                    }`}
-                  >
-                    Assinar o {p.nome}
-                  </Button>
-                  <p
-                    className={`mt-3 text-center text-xs ${
-                      dark ? "text-offwhite/60" : "text-grafite/50"
-                    }`}
-                  >
-                    {anual ? "Cobrança anual" : "Cobrança mensal"} · Cancela
-                    quando quiser
-                  </p>
-                </div>
-
-                {p.selo && (
-                  <p className="mt-4 text-center text-xs font-medium text-rose">
-                    {p.selo}
-                  </p>
-                )}
-              </div>
-            </Entra>
-          );
-        })}
-      </div>
+          {/* o que vem junto */}
+          <div className="border-t border-offwhite/15 p-7 sm:p-10 lg:border-l lg:border-t-0">
+            <p className="text-[0.8125rem] font-semibold uppercase tracking-[0.12em] text-rose">
+              O que vem junto
+            </p>
+            <ul className="mt-5 space-y-3.5">
+              {RECURSOS.map((r) => (
+                <li key={r} className="flex items-start gap-2.5">
+                  <Check light />
+                  <span className="text-[0.9375rem] leading-relaxed text-offwhite/90">{r}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </Entra>
     </>
   );
 }

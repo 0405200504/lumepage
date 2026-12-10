@@ -9,11 +9,11 @@ import { WHATSAPP_LINK, type CheckoutIdentity } from '@/lib/lp/site';
  * Paywall de trial vencido (ou de plano pago vencido).
  *
  * Cobre o painel inteiro: a conta continua intacta, mas só destrava assinando.
- * O miolo é a MESMA grade de planos da página de vendas (PricingPlans) dentro
+ * O miolo é o MESMO cartão de preço da página de vendas (PricingPlans) dentro
  * da casca `.lp-page` — quem viu a página de vendas reconhece a tela, e preço,
  * texto e checkout nunca divergem entre os dois lugares.
  *
- * `identity` carimba os seis checkouts com quem está comprando (id, e-mail,
+ * `identity` carimba os checkouts com quem está comprando (id, e-mail,
  * nome e telefone da conta logada) — é assim que o webhook da Hubla sabe qual
  * conta liberar, mesmo se ela pagar com outro e-mail.
  *
@@ -48,7 +48,7 @@ export function PlanosOverlay({ identity, reason = 'trial_ended' }: { identity?:
           </h1>
           <p className="mt-5 text-body leading-relaxed text-grafite/70 sm:text-h3">
             Sua agenda, suas clientes e seu histórico continuam aqui, do jeito
-            que você deixou. Escolha o plano e o acesso volta na hora.
+            que você deixou. Escolha como pagar e o acesso volta na hora.
           </p>
         </div>
 
@@ -68,7 +68,7 @@ export function PlanosOverlay({ identity, reason = 'trial_ended' }: { identity?:
           <div className="mt-7 flex flex-col items-center justify-center gap-3 border-t border-rose/50 pt-7 sm:flex-row">
             <Sparkle size={16} className="shrink-0 text-bordo" />
             <p className="font-sora text-h3 font-medium leading-snug text-grafite sm:text-h2">
-              Ficou em dúvida sobre qual plano?{' '}
+              Ficou com alguma dúvida?{' '}
               <a
                 href={WHATSAPP_LINK}
                 target="_blank"

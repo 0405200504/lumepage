@@ -6,7 +6,6 @@ import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { Portal } from '../ui/Portal';
 import { isDemo } from '@/lib/demo';
 import { marcarTourConcluidoAction } from '@/app/actions/professional';
-import { AI_ATTENDANCE_ENABLED } from '@/lib/whatsapp/flags';
 
 /** Prefixo da chave de persistência DO APARELHO. A chave final é escopada por
  *  profissional (`lume_onboarding_v1:{professionalId}`) para que duas contas no
@@ -123,13 +122,6 @@ function buildSteps(firstName?: string): Step[] {
       tab: 'Mensagens automáticas',
       body: 'Conecte seu número e o Lume manda confirmação, lembrete e retorno sozinho.',
     },
-    ...(AI_ATTENDANCE_ENABLED
-      ? [{
-        route: '/dashboard/pending',
-        tab: 'Atendimento IA',
-        body: 'As conversas que a assistente não resolveu sozinha esperam por você aqui.',
-      } satisfies Step]
-      : []),
     {
       route: '/dashboard/finance',
       tab: 'Financeiro',

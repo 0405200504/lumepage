@@ -32,12 +32,12 @@ const recursos = [
     desc: "Você marca que não atende e ninguém consegue agendar ali. Seu descanso vira regra do sistema.",
   },
   {
-    titulo: "Módulo de vendas",
-    desc: "Produtos e pacotes vendidos e registrados junto com o atendimento.",
+    titulo: "Vendas e produtos",
+    desc: "O que você vende além do atendimento entra no faturamento, junto com o resto.",
   },
   {
-    titulo: "Disparos no WhatsApp",
-    desc: "Chama de volta quem sumiu, avisa da promoção, enche o horário vazio de quarta-feira.",
+    titulo: "Retorno pelo WhatsApp",
+    desc: "Quem sumiu recebe uma mensagem sua, sozinha, no dia certo. Ela volta, e o horário vazio de quarta enche.",
   },
 ];
 

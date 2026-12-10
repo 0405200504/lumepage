@@ -6,16 +6,13 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   CalendarDays, CalendarRange, Clock, Settings, Sparkles, Lock,
   LayoutDashboard, LogOut, ExternalLink, Wallet, NotebookPen, Hourglass,
-  MessageCircle, Smartphone, Bot, ShoppingBag, Contact, ClipboardList, Globe,
+  MessageCircle, Smartphone, ShoppingBag, Contact, ClipboardList, Globe,
   X, Mic, Rocket, Package,
 } from 'lucide-react';
-import { AI_ATTENDANCE_ENABLED } from '@/lib/whatsapp/flags';
 import { useToast } from '../ui/Toast';
 import { LumeLogo } from '../ui/LumeLogo';
 import { Avatar } from '../ui/Avatar';
-import { Badge } from '../ui/StatusPill';
 import { SplashSoundToggle } from '../ui/SplashSoundToggle';
-import { ROUTE_CAPABILITY, can } from '@/lib/subscription/entitlements';
 import { OPEN_AI_EVENT, talkToAna } from '../ai/AIAgentChat';
 import { AnaStar } from '../ai/AnaBrand';
 
@@ -31,10 +28,6 @@ interface SidebarProps {
   brandName?: string;
   slug?: string;
   avatarUrl?: string | null;
-  plan?: string | null;
-  /** Aplicar limites de plano (só conta nova com assinatura ativa). */
-  enforcePlan?: boolean;
-  pendingConversations?: number;
 }
 
 type NavLink = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
@@ -58,7 +51,6 @@ const GROUPS: { title: string; links: NavLink[] }[] = [
       { href: '/dashboard/anamnese', label: 'Fichas de anamnese', icon: ClipboardList },
       { href: '/dashboard/whatsapp/conversas', label: 'WhatsApp', icon: MessageCircle },
       { href: '/dashboard/whatsapp', label: 'Mensagens automáticas', icon: Smartphone },
-      ...(AI_ATTENDANCE_ENABLED ? [{ href: '/dashboard/pending', label: 'Atendimento IA', icon: Bot }] : []),
     ],
   },
   {
@@ -91,11 +83,9 @@ const GROUPS: { title: string; links: NavLink[] }[] = [
 const NavItem: React.FC<{
   link: NavLink;
   active: boolean;
-  locked: boolean;
-  badge: number;
   showLabel: boolean;
   onNavigate?: () => void;
-}> = ({ link, active, locked, badge, showLabel, onNavigate }) => {
+}> = ({ link, active, showLabel, onNavigate }) => {
   const Icon = link.icon;
 
   // Recolhido: disco de 40px; ativo em branco sobre o vinho. Com o mouse a
@@ -111,12 +101,6 @@ const NavItem: React.FC<{
         className="group rail-item mx-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
       >
         <Icon className="h-5 w-5" />
-        {locked && (
-          <Lock className="absolute -top-0.5 -right-0.5 h-3.5 w-3.5 text-white/70 bg-wine-800 rounded-full p-px" aria-hidden />
-        )}
-        {badge > 0 && (
-          <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-white ring-2 ring-wine-800" aria-hidden />
-        )}
         <span className="rail-tooltip top-1/2 -translate-y-1/2">{link.label}</span>
       </Link>
     );
@@ -132,12 +116,6 @@ const NavItem: React.FC<{
     >
       <Icon className="h-5 w-5 shrink-0" />
       <span className="flex-1 truncate">{link.label}</span>
-      {locked && <Lock className="h-4 w-4 shrink-0 opacity-60" aria-hidden />}
-      {badge > 0 && (
-        <Badge tone="neutral" className={active ? 'bg-wine-700 text-white' : 'bg-white/20 text-white'}>
-          {badge}
-        </Badge>
-      )}
     </Link>
   );
 };
@@ -151,10 +129,8 @@ const NavItem: React.FC<{
 const NavBody: React.FC<{
   pathname: string;
   showLabel: boolean;
-  lockedFor: (href: string) => boolean;
-  badgeFor: (href: string) => number;
   onNavigate?: () => void;
-}> = ({ pathname, showLabel, lockedFor, badgeFor, onNavigate }) => {
+}> = ({ pathname, showLabel, onNavigate }) => {
   if (!showLabel) {
     return (
       <nav className="flex-1 overflow-y-auto overflow-x-hidden scrollbar-none w-full px-2 py-2 flex flex-col items-center" aria-label="Navegação principal">
@@ -167,8 +143,6 @@ const NavBody: React.FC<{
                   key={link.href}
                   link={link}
                   active={isActiveHref(pathname, link.href)}
-                  locked={lockedFor(link.href)}
-                  badge={badgeFor(link.href)}
                   showLabel={false}
                   onNavigate={onNavigate}
                 />
@@ -193,8 +167,6 @@ const NavBody: React.FC<{
                 key={link.href}
                 link={link}
                 active={isActiveHref(pathname, link.href)}
-                locked={lockedFor(link.href)}
-                badge={badgeFor(link.href)}
                 showLabel
                 onNavigate={onNavigate}
               />
@@ -283,7 +255,7 @@ function isActiveHref(pathname: string, href: string) {
   return pathname === href || pathname.startsWith(href + '/');
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, avatarUrl, plan, enforcePlan, pendingConversations }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, avatarUrl }) => {
   const pathname = usePathname();
   const router = useRouter();
   const { success, error } = useToast();
@@ -338,14 +310,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, a
   const displayName = brandName || name;
   const publicSlug = slug || name.toLowerCase().trim().replace(/\s+/g, '-');
 
-  const lockedFor = (href: string) => {
-    const capability = enforcePlan && role === 'professional' ? ROUTE_CAPABILITY[href] : undefined;
-    return !!capability && !can(plan, capability);
-  };
-
-  const badgeFor = (href: string) =>
-    href === '/dashboard/pending' && pendingConversations ? pendingConversations : 0;
-
   return (
     <>
       {/* ================= RAIL (desktop ≥1024px) =================
@@ -380,8 +344,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, a
           <NavBody
             pathname={pathname}
             showLabel={expanded}
-            lockedFor={lockedFor}
-            badgeFor={badgeFor}
           />
           <NavFooter showLabel={expanded} publicSlug={publicSlug} displayName={displayName} avatarUrl={avatarUrl} onLogout={handleLogout} />
         </div>
@@ -406,7 +368,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ role, name, brandName, slug, a
                 </button>
               </div>
             </div>
-            <NavBody pathname={pathname} showLabel lockedFor={lockedFor} badgeFor={badgeFor} onNavigate={() => setDrawerOpen(false)} />
+            <NavBody pathname={pathname} showLabel onNavigate={() => setDrawerOpen(false)} />
 
             {/* ⚠️ A DIVISÓRIA aqui não é enfeite.
                 A lista de destinos ROLA (dezoito itens não cabem em nenhuma

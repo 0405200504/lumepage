@@ -13,7 +13,7 @@ import type { OfertaPlano } from '@/types/mais-clientes';
 export const INICIO_BLOCO = '### Clientes que chegam pelos anúncios (Quero mais clientes)';
 export const FIM_BLOCO = '### Fim das regras dos anúncios';
 
-/** Mesma frase de abertura que o bot usa quando não há persona (bot-core.buildSystemPrompt). */
+/** Frase de abertura do antigo robô do WhatsApp quando não havia persona. */
 export const aberturaPadrao = (nomeProfissional: string) =>
   `Você é a atendente da ${nomeProfissional}. Responda como uma pessoa real no WhatsApp: sem markdown, sem listas, sem negrito, máximo 1 emoji por mensagem, respostas curtas e naturais.`;
 

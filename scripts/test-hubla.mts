@@ -24,7 +24,7 @@
  */
 
 import { randomUUID } from 'crypto';
-import { CHECKOUT, type PlanoId } from '../lib/lp/site';
+import { CHECKOUT, CHECKOUT_ANTIGOS } from '../lib/lp/site';
 
 const [, , email, planoArg = 'pro', cicloArg = 'anual'] = process.argv;
 
@@ -41,9 +41,10 @@ if (!token) {
 
 const url = process.env.WEBHOOK_URL || 'http://localhost:3000/api/webhooks/hubla';
 const type = process.env.EVENT || 'invoice.payment_succeeded';
-const plano = planoArg as PlanoId;
 const anual = cicloArg === 'anual';
-const checkout = CHECKOUT[plano]?.[anual ? 'anual' : 'mensal'];
+// 'pro' = o plano à venda hoje; start e premium = links antigos (renovações).
+const links = planoArg === 'pro' ? CHECKOUT : CHECKOUT_ANTIGOS[planoArg as 'start' | 'premium'];
+const checkout = links?.[anual ? 'anual' : 'mensal'];
 
 if (!checkout) {
   console.error(`Plano inválido: ${planoArg}. Use start, pro ou premium.`);
@@ -58,9 +59,9 @@ const payload = {
   type,
   version: '2.0.0',
   event: {
-    product: { id: offerId, name: `Lume ${plano}` },
+    product: { id: offerId, name: `Lume ${planoArg}` },
     products: [
-      { id: offerId, name: `Lume ${plano}`, offers: [{ id: offerId, name: 'Principal' }] },
+      { id: offerId, name: `Lume ${planoArg}`, offers: [{ id: offerId, name: 'Principal' }] },
     ],
     invoice: {
       id: invoiceId,

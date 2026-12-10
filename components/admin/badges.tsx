@@ -82,7 +82,11 @@ export function AppointmentStatusBadge({ status }: { status: string }) {
   return <Badge tone={meta.tone} dot>{meta.label}</Badge>;
 }
 
-export const PLAN_LABEL: Record<string, string> = { start: 'Start', pro: 'Pro', premium: 'Premium' };
+/**
+ * Plano único desde 10/12/2026: quem compra hoje fica com `pro`, mostrado como
+ * "Lume". Start e Premium são assinaturas antigas que ainda renovam.
+ */
+export const PLAN_LABEL: Record<string, string> = { start: 'Start (antigo)', pro: 'Lume', premium: 'Premium (antigo)' };
 
 /** Só o plano, sempre neutro. "Legada" = conta anterior ao marco de assinatura. */
 export function PlanBadge({ plan }: { plan: string | null }) {

@@ -92,9 +92,9 @@ export default function CostSection() {
             <div className="mx-auto mt-8 max-w-sm rounded-2xl bg-offwhite/10 px-6 py-5">
               <p className="text-sm text-rose">A Lume custa</p>
               <p className="mt-1 font-sora text-2xl font-semibold">
-                R$ 39 por mês
+                R$ 79,90 por mês
               </p>
-              <p className="mt-1 text-xs text-offwhite/65">no plano anual</p>
+              <p className="mt-1 text-xs text-offwhite/65">no plano anual, com tudo liberado</p>
             </div>
 
             <p className="mx-auto mt-8 max-w-lg font-sora text-lg font-medium leading-[1.3] sm:text-xl">
