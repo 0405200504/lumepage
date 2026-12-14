@@ -4,7 +4,7 @@
  */
 
 /**
- * Destino de TODO CTA de teste ("Testar 7 dias grátis").
+ * Destino de TODO CTA de teste ("Testar 30 dias grátis").
  * O cadastro é self-service: a pessoa cria a conta e cai no painel.
  */
 export const SIGNUP_LINK = "/register";
@@ -13,10 +13,10 @@ export const SIGNUP_LINK = "/register";
 export const CTA_LINK = SIGNUP_LINK;
 
 /** Microcopy padrão abaixo de todo botão de teste. */
-export const CTA_MICROCOPY = "7 dias grátis · Sem cartão · Sem fidelidade";
+export const CTA_MICROCOPY = "30 dias grátis · Sem cartão · Sem fidelidade";
 
 /** Texto da faixa fixa no topo da página. */
-export const TRIAL_BANNER = "7 dias grátis · sem cartão";
+export const TRIAL_BANNER = "30 dias grátis · sem cartão";
 
 /** Plano gravado na conta. Hoje só existe um à venda; os outros dois são de quem assinou antes. */
 export type PlanoId = "start" | "pro" | "premium";

@@ -147,7 +147,7 @@ function layout(opts: {
 }
 
 /**
- * Conta criada — os 7 dias de teste começaram. Com `paid`, a conta nasceu já
+ * Conta criada — os 30 dias de teste começaram. Com `paid`, a conta nasceu já
  * ligada a uma compra da Hubla (compra órfã vinculada no cadastro): nada de
  * "teste grátis" para quem acabou de pagar.
  */
@@ -202,14 +202,14 @@ export function welcomeEmail(p: {
   }
 
   return {
-    subject: 'Sua conta na Lume está pronta — 7 dias liberados',
+    subject: 'Sua conta na Lume está pronta — 30 dias liberados',
     text: [
       `Oi, ${oi}!`,
       '',
-      'Sua conta na Lume está criada e o acesso está liberado por 7 dias, sem cartão.',
+      'Sua conta na Lume está criada e o acesso está liberado por 30 dias, sem cartão.',
       '',
       `E-mail de acesso: ${p.email}`,
-      vence ? `Teste válido até: ${vence}` : 'Teste válido por 7 dias.',
+      vence ? `Teste válido até: ${vence}` : 'Teste válido por 30 dias.',
       `Painel: ${url}/login`,
       '',
       'A senha é a que você escolheu no cadastro. Se não lembrar, use "Esqueci minha senha" na tela de login.',
@@ -221,7 +221,7 @@ export function welcomeEmail(p: {
     ].join('\n'),
     html: layout({
       titulo: `Oi, ${escape(oi)}! Sua conta está pronta.`,
-      intro: 'O acesso está liberado por <strong>7 dias</strong>, sem cartão e sem fidelidade.',
+      intro: 'O acesso está liberado por <strong>30 dias</strong>, sem cartão e sem fidelidade.',
       destaque: [
         { rotulo: 'E-mail de acesso', valor: p.email },
         ...(vence ? [{ rotulo: 'Teste válido até', valor: vence }] : []),

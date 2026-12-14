@@ -71,7 +71,7 @@ export default function HowItWorks() {
           <div className="mt-8 flex flex-col items-center">
             <Button>Quero minha agenda no ar</Button>
             <p className="mt-3 text-xs text-grafite/50">
-              7 dias grátis · Sem cartão · Sem fidelidade
+              30 dias grátis · Sem cartão · Sem fidelidade
             </p>
           </div>
         </Reveal>

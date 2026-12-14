@@ -147,7 +147,7 @@ export default function Navbar() {
             Entrar
           </a>
           <Button className="px-5 py-2.5 text-[0.8125rem]">
-            Testar 7 dias grátis
+            Testar 30 dias grátis
           </Button>
         </div>
       </nav>

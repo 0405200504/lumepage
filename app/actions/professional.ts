@@ -400,8 +400,8 @@ export async function loginAction(email: string, password?: string, captchaToken
  */
 async function enviarBoasVindas(email: string, nome: string, paid?: { plan: string; endsAt: string; months: number } | null) {
   try {
-    // Mesmo prazo do DEFAULT de `trial_ends_at` (migration v26).
-    const trialEndsAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    // Mesmo prazo do DEFAULT de `trial_ends_at` (30 dias desde a migration v56).
+    const trialEndsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
     const r = await sendMail({
       to: email,
       ...welcomeEmail({

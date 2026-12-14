@@ -41,7 +41,7 @@ export default function StickyCTA() {
             href={CTA_LINK}
             className="btn-press flex w-full flex-col items-center justify-center rounded-full bg-bordo py-2.5 text-sm font-semibold text-offwhite shadow-lp-glow"
           >
-            <span>Testar 7 dias grátis</span>
+            <span>Testar 30 dias grátis</span>
             <span className="mt-0.5 text-[0.625rem] font-medium text-offwhite/70">
               Sem cartão · Sem fidelidade
             </span>

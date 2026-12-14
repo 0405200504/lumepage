@@ -47,7 +47,7 @@ export default function FinalCTA() {
             </div>
 
             <p className="mt-4 text-sm text-offwhite/65">
-              7 dias grátis · Sem cartão · Sem fidelidade · No ar hoje
+              30 dias grátis · Sem cartão · Sem fidelidade · No ar hoje
             </p>
           </div>
         </Reveal>

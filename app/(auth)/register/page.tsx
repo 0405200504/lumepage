@@ -13,7 +13,7 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) 
 /**
  * Cadastro: o cartão de entrada aberto na aba "Criar conta".
  *
- *   /register                                → teste grátis de 7 dias
+ *   /register                                → teste grátis de 30 dias
  *   /register?plano=start                    → veio do pós-compra da Hubla: texto de plano pago
  *   /register?email=…&plano=…&c=<assinatura> → veio do e-mail de compra órfã
  *

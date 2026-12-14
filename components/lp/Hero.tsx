@@ -84,7 +84,7 @@ export default function Hero() {
             transition={entra(3)}
             className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center"
           >
-            <Button>Testar 7 dias grátis</Button>
+            <Button>Testar 30 dias grátis</Button>
             <Button href="#o-que-ela-ve" variant="ghost">
               Ver uma página de exemplo →
             </Button>

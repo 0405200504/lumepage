@@ -31,7 +31,7 @@ const FinalCTA = dynamic(() => import('@/components/lp/FinalCTA'));
 export const metadata: Metadata = {
   title: 'Lume — Sua cliente não quer conversar. Ela quer agendar.',
   description:
-    'A Lume transforma o link da sua bio numa página com seus serviços, preços e horários — e deixa a cliente agendar sozinha, sem passar pelo seu direct. 7 dias grátis, sem cartão.',
+    'A Lume transforma o link da sua bio numa página com seus serviços, preços e horários — e deixa a cliente agendar sozinha, sem passar pelo seu direct. 30 dias grátis, sem cartão.',
   keywords: [
     'agendamento online estética',
     'link da bio com agendamento',
@@ -44,7 +44,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: 'Lume — Sua cliente não quer conversar. Ela quer agendar.',
     description:
-      'Sua vitrine, sua agenda e seu WhatsApp no mesmo link. A cliente agenda sozinha em 40 segundos. 7 dias grátis, sem cartão.',
+      'Sua vitrine, sua agenda e seu WhatsApp no mesmo link. A cliente agenda sozinha em 40 segundos. 30 dias grátis, sem cartão.',
     type: 'website',
     locale: 'pt_BR',
   },

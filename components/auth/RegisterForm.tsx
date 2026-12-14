@@ -85,7 +85,7 @@ export function RegisterForm({ email, onEmailChange, onSwitch, context }: AuthPa
       } else if (res.success) {
         // A compra órfã da Hubla é ligada no primeiro login, não aqui.
         if (paidFlow) success('Conta criada!', 'O plano que você pagou ativa quando você entrar.');
-        else success('Conta criada com sucesso!', 'Seus 7 dias grátis começaram. É só entrar.');
+        else success('Conta criada com sucesso!', 'Seus 30 dias grátis começaram. É só entrar.');
         onSwitch('entrar');
       } else {
         error('Falha no Cadastro', res.error || 'Não foi possível criar a conta.');
@@ -109,7 +109,7 @@ export function RegisterForm({ email, onEmailChange, onSwitch, context }: AuthPa
           <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-white/70" aria-hidden />
           <p className="text-body-sm text-white/75">
             Abra o e-mail da Lume e toque em <strong className="font-semibold text-white">Confirmar meu e-mail</strong>. Depois é só entrar com a senha que você criou.
-            {paidFlow ? ' O plano que você pagou ativa no primeiro acesso.' : ' Seus 7 dias grátis já estão reservados.'}
+            {paidFlow ? ' O plano que você pagou ativa no primeiro acesso.' : ' Seus 30 dias grátis já estão reservados.'}
           </p>
         </div>
         <p className="mt-3 text-caption text-white/45">Não chegou? Olhe no spam e na aba Promoções.</p>
@@ -141,7 +141,7 @@ export function RegisterForm({ email, onEmailChange, onSwitch, context }: AuthPa
     ? `Pagamento aprovado. ${planName ? `O plano ${planName}` : 'Seu plano'} ativa assim que a conta for criada.`
     : planHint
       ? `Use o mesmo e-mail da compra: o plano ${planName} ativa sozinho.`
-      : '7 dias grátis para testar, sem cartão.';
+      : '30 dias grátis para testar, sem cartão.';
 
   return (
     <>
@@ -192,7 +192,7 @@ export function RegisterForm({ email, onEmailChange, onSwitch, context }: AuthPa
         <TurnstileWidget theme="dark" appearance="interaction-only" size="flexible" onVerify={captcha.onVerify} resetKey={captcha.resetKey} />
 
         <button type="submit" disabled={isLoading} className="auth-btn-primary tap">
-          <span>{isLoading ? 'Criando conta…' : paidFlow ? 'Criar minha conta' : 'Começar meus 7 dias grátis'}</span>
+          <span>{isLoading ? 'Criando conta…' : paidFlow ? 'Criar minha conta' : 'Começar meus 30 dias grátis'}</span>
           {!isLoading && <ArrowRight className="h-4 w-4" aria-hidden />}
         </button>
       </form>

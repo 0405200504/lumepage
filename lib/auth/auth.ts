@@ -169,7 +169,7 @@ export const authService = {
    * Login/cadastro via Google. O cliente faz o OAuth (Supabase) e nos envia o
    * access_token; aqui validamos esse token no servidor (não confiar no cliente),
    * resolvemos/criamos a profissional e montamos o MESMO cookie assinado do login
-   * por senha. Conta nova via Google já nasce com o trial de 7 dias (default do banco).
+   * por senha. Conta nova via Google já nasce com o trial de 30 dias (default do banco).
    */
   loginWithGoogle: async (accessToken: string): Promise<{ success: boolean; error?: string; role?: string; needsOnboarding?: boolean }> => {
     if (!isSupabaseConfigured) return { success: false, error: 'Login indisponível no momento.' };

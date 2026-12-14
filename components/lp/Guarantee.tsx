@@ -10,7 +10,7 @@ import SectionLabel from "./SectionLabel";
 const selos = [
   {
     icone: "cadeado",
-    titulo: "7 dias grátis, sem cartão",
+    titulo: "30 dias grátis, sem cartão",
     desc: "Não pedimos número de cartão pra você testar. Se sumir no sétimo dia, não acontece nada.",
   },
   {

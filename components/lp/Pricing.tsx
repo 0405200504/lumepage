@@ -28,7 +28,7 @@ export default function Pricing() {
                 href={CTA_LINK}
                 className="font-semibold text-bordo underline underline-offset-4 hover:text-bordo-soft"
               >
-                use os 7 dias grátis
+                use os 30 dias grátis
               </a>{" "}
               — esses não pedem cartão.
             </p>
@@ -46,7 +46,7 @@ export default function Pricing() {
               </strong>{" "}
               Não tem fidelidade nem multa: você cancela quando quiser e leva sua
               base de clientes junto. E se preferir ver funcionando antes de
-              pagar, o teste de 7 dias existe pra isso — acesso completo, no seu
+              pagar, o teste de 30 dias existe pra isso — acesso completo, no seu
               dia real, sem cartão.
             </p>
 

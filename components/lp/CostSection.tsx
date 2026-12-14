@@ -104,11 +104,11 @@ export default function CostSection() {
 
             <div className="mt-8 flex justify-center">
               <Button className="bg-offwhite !text-bordo hover:bg-lp-cream">
-                Testar 7 dias grátis
+                Testar 30 dias grátis
               </Button>
             </div>
             <p className="mt-3 text-xs text-offwhite/60">
-              7 dias grátis · Sem cartão · Sem fidelidade
+              30 dias grátis · Sem cartão · Sem fidelidade
             </p>
           </div>
         </Reveal>

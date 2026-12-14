@@ -34,7 +34,7 @@ const faqs = [
   },
   {
     q: "Preciso colocar cartão pra testar?",
-    a: "Não. Você cria a conta, usa 7 dias com tudo liberado e só decide depois.",
+    a: "Não. Você cria a conta, usa 30 dias com tudo liberado e só decide depois.",
   },
 
   {

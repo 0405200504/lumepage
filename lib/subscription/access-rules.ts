@@ -17,7 +17,7 @@ import { isLegacyAccount } from './entitlements';
 import { isDemo } from '@/lib/demo';
 
 export type AccessBlock =
-  /** teste grátis de 7 dias terminou sem assinatura */
+  /** teste grátis (30 dias desde a v56) terminou sem assinatura */
   | 'trial_ended'
   /** plano pago passou do vencimento (renovação não chegou) */
   | 'plan_expired'

@@ -175,7 +175,7 @@ export function LoginForm({ email, onEmailChange, onSwitch }: AuthPanelProps) {
       </div>
 
       <p className="mt-6 text-center text-caption text-white/45">
-        Ainda não usa a Lume? <SwitchLink onClick={() => onSwitch('criar')}>Teste 7 dias grátis</SwitchLink>, sem cartão.
+        Ainda não usa a Lume? <SwitchLink onClick={() => onSwitch('criar')}>Teste 30 dias grátis</SwitchLink>, sem cartão.
       </p>
     </>
   );

@@ -11,7 +11,7 @@ import { saveAppSettingAction } from '@/app/actions/admin-system';
  * for precisando; aqui é onde se muda sem deploy.
  */
 const FIELDS: { key: string; label: string; hint: string; type: 'number' | 'text' | 'boolean'; /** Valor assumido quando a chave nunca foi salva. */ fallback?: boolean }[] = [
-  { key: 'trial_days', label: 'Dias de teste para conta nova', hint: 'Usado no cadastro. Hoje o padrão do banco é 7.', type: 'number' },
+  { key: 'trial_days', label: 'Dias de teste para conta nova', hint: 'Informativo: quem manda é o padrão do banco, 30 dias desde a migration v56.', type: 'number' },
   { key: 'ai_monthly_message_limit', label: 'Limite de mensagens de IA por conta/mês', hint: '0 = sem limite. Serve de teto de custo por conta.', type: 'number' },
   { key: 'support_whatsapp', label: 'WhatsApp de suporte', hint: 'Exibido para as profissionais quando precisam de ajuda.', type: 'text' },
   { key: 'growth_call_slug', label: 'Agenda das calls de venda (endereço da conta da Lume)', hint: 'O final do link da conta interna da Lume que recebe as calls (ex.: lume-assessoria). A profissional agenda ali mesmo, na vitrine, igual a uma cliente.', type: 'text' },
