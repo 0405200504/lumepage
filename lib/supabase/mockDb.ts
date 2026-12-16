@@ -635,17 +635,41 @@ export const mockDb = {
         ...mockData.appointments[idx],
         status,
         cancellation_reason: cancellationReason || null,
+        // Recepção: cancelou → as marcas de confirmação e chegada saem.
+        ...(status === 'cancelled' ? { client_confirmed_at: null, arrived_at: null } : {}),
         updated_at: new Date().toISOString()
       };
       return mockData.appointments[idx];
     }
     return null;
   },
+  // Edição livre (data, serviço, status, forma de pagamento…), escopada pela dona quando informada.
+  updateAppointment: (id: string, patch: Partial<Appointment>, professionalId?: string) => {
+    const idx = mockData.appointments.findIndex(a => a.id === id && (!professionalId || a.professional_id === professionalId));
+    if (idx < 0) return null;
+    const before = mockData.appointments[idx];
+    // Recepção: remarcou (dia ou hora de início) → a confirmação e a chegada eram do horário antigo.
+    const hhmm = (t?: string | null) => (t || '').substring(0, 5);
+    const moved = (!!patch.date && patch.date !== before.date)
+      || (!!patch.start_time && hhmm(patch.start_time) !== hhmm(before.start_time));
+    mockData.appointments[idx] = {
+      ...before,
+      ...(moved ? { client_confirmed_at: null, arrived_at: null } : {}),
+      ...patch,
+      updated_at: new Date().toISOString(),
+    };
+    const row = mockData.appointments[idx];
+    return { ...row, service: mockData.services.find(s => s.id === row.service_id) };
+  },
   updateAppointmentSchedule: (id: string, date: string, startTime: string, endTime: string) => {
     const idx = mockData.appointments.findIndex(a => a.id === id);
     if (idx >= 0) {
+      const before = mockData.appointments[idx];
+      // Recepção: mudou o dia ou a hora de início → as marcas eram do horário antigo.
+      const moved = date !== before.date || (startTime || '').substring(0, 5) !== (before.start_time || '').substring(0, 5);
       mockData.appointments[idx] = {
-        ...mockData.appointments[idx],
+        ...before,
+        ...(moved ? { client_confirmed_at: null, arrived_at: null } : {}),
         date,
         start_time: startTime,
         end_time: endTime,

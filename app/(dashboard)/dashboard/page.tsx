@@ -13,12 +13,14 @@ export default async function DashboardPage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [professional, appointments, services, tasks, productSales] = await Promise.all([
+  const [professional, appointments, services, tasks, productSales, settings] = await Promise.all([
     dbService.getProfessionalById(professionalId),
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getServicesByProfessional(professionalId),
     dbService.getTasksByProfessional(professionalId),
     dbService.getProductSalesByProfessional(professionalId).catch(() => []),
+    // Recepção (opcional): a lista de hoje mostra "Cliente confirmou" e "Chegou".
+    dbService.getSettingsByProfessional(professionalId).catch(() => null),
   ]);
 
   return (
@@ -30,6 +32,7 @@ export default async function DashboardPage() {
         appointments={appointments}
         services={services}
         productSales={productSales}
+        receptionEnabled={!!settings?.reception_enabled}
       />
 
       {/* No celular, Tarefas tem destino próprio (menu "Mais" → Tarefas e notas). */}

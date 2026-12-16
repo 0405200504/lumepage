@@ -2,6 +2,11 @@ import React from 'react';
 import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { AgendaCalendar } from '@/components/dashboard/AgendaCalendar';
+import { presenceLinksFor } from '@/lib/appointments/presence-token';
+
+/** Hoje em São Paulo — o servidor roda em UTC. */
+const todayInSaoPaulo = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 
 export const metadata = {
   title: 'Agenda | Lume',
@@ -15,7 +20,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [appointments, settings, timeBlocks, tasks, services, clients, availabilityRules, extraDays, locations] = await Promise.all([
+  const [appointments, settings, timeBlocks, tasks, services, clients, availabilityRules, extraDays, locations, products] = await Promise.all([
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getSettingsByProfessional(professionalId),
     dbService.getTimeBlocksByProfessional(professionalId),
@@ -25,7 +30,14 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     dbService.getAvailabilityRulesByProfessional(professionalId).catch(() => []),
     dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
     dbService.getLocationsByProfessional(professionalId).catch(() => []),
+    // A comanda: ao finalizar, a janela pergunta se a cliente vai levar algum produto.
+    dbService.getProductsByProfessional(professionalId).catch(() => []),
   ]);
+
+  // Recepção (opcional): rótulos "Cliente confirmou" e "Chegou", os botões de
+  // marcar e o link de confirmação que vai junto no lembrete.
+  const receptionEnabled = !!settings?.reception_enabled;
+  const presenceLinks = receptionEnabled ? presenceLinksFor(appointments, todayInSaoPaulo()) : undefined;
 
   return (
     <AgendaCalendar
@@ -41,6 +53,9 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       availabilityRules={availabilityRules}
       extraDays={extraDays}
       locations={locations}
+      products={products}
+      receptionEnabled={receptionEnabled}
+      presenceLinks={presenceLinks}
     />
   );
 }

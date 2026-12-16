@@ -9,6 +9,8 @@ import { safeEqual } from '@/lib/auth/safe-equal';
 import { rodarRobo } from '@/lib/meta/robo';
 import { claimCronRun, getCronToken, REMINDERS_JOB } from '@/lib/cron/scheduler';
 import { isMultiPlace, placeForMessage, placeOfAppointment } from '@/lib/locations/places';
+import { wantsPresenceLink, withPresenceLink } from '@/lib/appointments/presence';
+import { presenceUrl } from '@/lib/appointments/presence-token';
 
 export const maxDuration = 60;
 
@@ -153,8 +155,13 @@ export async function GET(req: NextRequest) {
             if (createdBR >= todayISO) return false;
             return true;
           });
+          // Recepção ligada (opcional, em Configurações): o lembrete da véspera leva
+          // o link para o cliente confirmar a presença. A chave só é lida quando há
+          // lembrete para mandar; sem ela (ou sem a coluna da v58), sai como sempre.
+          const receptionOn = eligible.length > 0
+            && !!(await dbService.getSettingsByProfessional(settings.professional_id).catch(() => null))?.reception_enabled;
           for (const appt of eligible) {
-            const msg = fillTemplate(settings.automation_day_before_message, {
+            const text = fillTemplate(settings.automation_day_before_message, {
               nome: appt.client_name.split(' ')[0],
               servico: formatServiceNames(apptServices(appt)) || appt.service?.name || '',
               data: formatDateBR(appt.date),
@@ -164,6 +171,9 @@ export async function GET(req: NextRequest) {
               forma_pagamento: appt.payment_method || '',
             local: apptPlace(appt),
             }, settings.custom_variables);
+            const msg = receptionOn && wantsPresenceLink(appt, todayISO)
+              ? withPresenceLink(text, presenceUrl(appt.id))
+              : text;
             const ok = await sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, msg);
             if (ok) {
               await dbService.markReminderSent(appt.id, 'day_before');

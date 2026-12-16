@@ -108,6 +108,8 @@ export interface ProductSale {
   payment_method: string | null;
   date: string; // "YYYY-MM-DD"
   notes: string | null;
+  /** Atendimento em que o produto foi vendido (comanda, migração v57). null/ausente = venda avulsa. */
+  appointment_id?: string | null;
   created_at: string;
 }
 
@@ -199,6 +201,8 @@ export interface Setting {
   public_slots_limit?: number; // 0/undefined = mostrar todos; N = mostrar até N horários por dia na página pública (requer migração v7)
   /** Taxas da maquininha em %, por forma de pagamento (lib/payment.ts) — requer migração v54. */
   payment_fees?: { pix?: number; debito?: number; credito?: number; parcelado?: number } | null;
+  /** Recepção: confirmação do cliente e aviso de chegada (migração v58). Desligada por padrão. */
+  reception_enabled?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -290,6 +294,10 @@ export interface Appointment {
   deleted_at?: string | null; // lixeira (soft-delete)
   google_event_id?: string | null; // ID do evento no Google Calendar (sync bidirecional)
   location_id?: string | null; // local em que foi marcado (migração v53); NULL = o principal
+  /** Recepção (migração v58): o cliente confirmou a presença, pelo link do lembrete ou marcado no painel. */
+  client_confirmed_at?: string | null;
+  /** Recepção (migração v58): o cliente chegou e está aguardando. */
+  arrived_at?: string | null;
   created_at: string;
   updated_at: string;
   automation_booking_sent_at?: string | null;

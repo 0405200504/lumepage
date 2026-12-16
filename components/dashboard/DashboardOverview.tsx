@@ -4,7 +4,7 @@ import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Appointment, ProductSale, Service } from '@/types/database';
 import { ArrowRight, ArrowUpRight, TrendingDown, TrendingUp, Minus } from 'lucide-react';
-import { statusMeta } from '@/lib/appointments/status';
+import { appointmentStatusMeta } from '@/lib/appointments/status';
 import { appointmentRevenueCents, indexServices, productRevenueCents, productSaleRevenueCents } from '@/lib/finance';
 import { toISO, compare } from '@/lib/analytics';
 import { Card } from '@/components/ui/Card';
@@ -25,6 +25,8 @@ interface DashboardOverviewProps {
   services: Service[];
   /** Produtos vendidos: somam no faturamento pela data da venda. */
   productSales?: ProductSale[];
+  /** Recepção ligada: a lista de hoje mostra "Cliente confirmou" e "Chegou". */
+  receptionEnabled?: boolean;
 }
 
 const NO_SALES: ProductSale[] = [];
@@ -70,6 +72,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   appointments,
   services,
   productSales = NO_SALES,
+  receptionEnabled = false,
 }) => {
   // Abre sempre no dia: é o número que a profissional quer ver ao entrar.
   const [period, setPeriod] = useState<Period>('hoje');
@@ -304,7 +307,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             {deHoje.length > 0 ? (
               <ol className="relative">
                 {hojeVisiveis.map((app, i) => {
-                  const m = statusMeta(app.status);
+                  const m = appointmentStatusMeta(app, receptionEnabled);
                   return (
                     <li key={app.id} className="stagger-item relative" style={{ ['--i' as string]: i }}>
                       <Link

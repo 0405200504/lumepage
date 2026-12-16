@@ -101,6 +101,43 @@ function isMissingFunction(error: { code?: string; message?: string } | null): b
 }
 
 /** Remove uma chave de um objeto (cópia rasa). */
+/**
+ * Recepção (migração v58): remarcou? "Cliente confirmou" e "Chegou" valiam para
+ * o horário ANTIGO. Roda ANTES da gravação e compara com o que ainda está no
+ * banco, então editar só o serviço ou a observação não apaga nada.
+ * Best-effort: sem as colunas (migração pendente) a consulta falha e seguimos.
+ */
+async function clearPresenceIfRescheduled(
+  id: string,
+  next: { date?: string | null; start_time?: string | null },
+  professionalId?: string,
+): Promise<void> {
+  const conds: string[] = [];
+  if (next.date && /^\d{4}-\d{2}-\d{2}$/.test(next.date)) conds.push(`date.neq."${next.date}"`);
+  if (next.start_time && /^\d{2}:\d{2}(:\d{2})?$/.test(next.start_time)) conds.push(`start_time.neq."${next.start_time}"`);
+  if (!conds.length) return;
+  try {
+    let q = getDb()
+      .from('appointments')
+      .update({ client_confirmed_at: null, arrived_at: null })
+      .eq('id', id)
+      .or(conds.join(','));
+    if (professionalId) q = q.eq('professional_id', professionalId);
+    await q;
+  } catch {
+    /* segue a gravação principal */
+  }
+}
+
+/** Recepção (v58): cancelou → as marcas saem (se reativar, começa do zero). Best-effort. */
+async function clearPresenceMarks(id: string): Promise<void> {
+  try {
+    await getDb().from('appointments').update({ client_confirmed_at: null, arrived_at: null }).eq('id', id);
+  } catch {
+    /* coluna ausente ou rede: o cancelamento já foi gravado */
+  }
+}
+
 function omitKey<T extends Record<string, unknown>>(obj: T, key: string): Omit<T, string> {
   const { [key]: _drop, ...rest } = obj;
   return rest;
@@ -619,7 +656,7 @@ export const dbService = {
       // seu próprio comando best-effort. Assim, se UMA coluna não existir no banco (migração
       // pendente), ela apenas não persiste e avisa no log — sem derrubar o salvamento das
       // demais nem retornar erro para a profissional.
-      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, ...core } = data as Partial<Setting> & { professional_id: string };
+      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, reception_enabled, ...core } = data as Partial<Setting> & { professional_id: string };
       const { data: result, error } = await getDb()
         .from('settings')
         .upsert(core, { onConflict: 'professional_id' })
@@ -635,6 +672,7 @@ export const dbService = {
         { key: 'booking_font', value: booking_font, migration: 'migration_v50_booking_font.sql' },
         { key: 'public_slots_limit', value: public_slots_limit, migration: 'migration_v7.sql' },
         { key: 'payment_fees', value: payment_fees, migration: 'migration_v54_contatos_pagamento.sql' },
+        { key: 'reception_enabled', value: reception_enabled, migration: 'migration_v58_recepcao.sql' },
       ];
       for (const { key, value, migration } of optional) {
         if (value === undefined) continue;
@@ -1058,6 +1096,8 @@ export const dbService = {
       const { data, error } = await q.select().maybeSingle();
       if (error) throw error;
 
+      if (data && status === 'cancelled') await clearPresenceMarks(id);
+
       // Fire-and-forget: sincronizar com Google Calendar
       if (data && (status === 'cancelled')) {
         syncAppointmentToGoogle(data.professional_id, data, 'delete').catch(() => {});
@@ -1088,6 +1128,7 @@ export const dbService = {
         dbPatch.automation_day_of_sent_at = null;
         dbPatch.automation_5days_sent_at = null;
       }
+      await clearPresenceIfRescheduled(id, { date: patch.date, start_time: patch.start_time }, professionalId);
       let q = getDb().from('appointments').update(dbPatch).eq('id', id);
       if (professionalId) q = q.eq('professional_id', professionalId);
       const { data, error } = await q.select('*, service:services(*)').maybeSingle();
@@ -1100,11 +1141,39 @@ export const dbService = {
 
       return data;
     }
-    return null;
+    return mockDb.updateAppointment(id, patch, professionalId);
+  },
+
+  /**
+   * Recepção (migração v58): marca ou desmarca "cliente confirmou" e "chegou".
+   * Não mexe em `status` nem nos lembretes. Devolve 'missing' enquanto a
+   * migração não rodou — quem chama avisa em vez de quebrar.
+   */
+  setAppointmentPresence: async (
+    id: string,
+    professionalId: string,
+    patch: { client_confirmed_at?: string | null; arrived_at?: string | null },
+  ): Promise<Appointment | null | 'missing'> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('appointments')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('professional_id', professionalId)
+        .select('*, service:services(*)')
+        .maybeSingle();
+      if (error) {
+        if (isMissingColumn(error)) return 'missing';
+        throw error;
+      }
+      return data;
+    }
+    return mockDb.updateAppointment(id, patch, professionalId);
   },
 
   updateAppointmentSchedule: async (id: string, date: string, startTime: string, endTime: string, professionalId?: string): Promise<Appointment | null> => {
     if (isSupabaseConfigured) {
+      await clearPresenceIfRescheduled(id, { date, start_time: startTime }, professionalId);
       let q = getDb()
         .from('appointments')
         .update({
@@ -1561,10 +1630,16 @@ export const dbService = {
   },
 
   // Uma venda pode levar vários produtos: grava todas as linhas de uma vez.
+  // Produto de comanda leva `appointment_id` (migração v57). Sem a coluna, a
+  // venda é gravada do mesmo jeito, só sem o vínculo com o atendimento.
   createProductSales: async (rows: Omit<ProductSale, 'id' | 'created_at'>[]): Promise<ProductSale[]> => {
     if (!rows.length) return [];
     if (isSupabaseConfigured) {
-      const { data, error } = await getDb().from('product_sales').insert(rows).select();
+      let { data, error } = await getDb().from('product_sales').insert(rows).select();
+      if (error && isMissingColumn(error) && rows.some(r => 'appointment_id' in r)) {
+        console.warn('[produtos] coluna appointment_id ausente — rode supabase/migration_v57_comanda.sql');
+        ({ data, error } = await getDb().from('product_sales').insert(rows.map(r => omitKey(r as unknown as Record<string, unknown>, 'appointment_id'))).select());
+      }
       if (error) {
         if (isMissingTable(error)) throw new Error(PRODUCTS_MIGRATION_HINT);
         throw error;
@@ -1572,6 +1647,43 @@ export const dbService = {
       return data || [];
     }
     return rows.map(r => mockDb.createProductSale(r));
+  },
+
+  // Os produtos vendidos na comanda de um atendimento. Sem a migração v57
+  // (coluna ausente) não há vínculo: devolve [].
+  getProductSalesByAppointment: async (appointmentId: string, professionalId: string): Promise<ProductSale[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_sales')
+        .select('*')
+        .eq('professional_id', professionalId)
+        .eq('appointment_id', appointmentId);
+      if (error) {
+        if (isMissingTable(error) || isMissingColumn(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getProductSalesByProfessional(professionalId).filter(s => s.appointment_id === appointmentId);
+  },
+
+  // A comanda é paga de uma vez: trocar a forma de pagamento do atendimento
+  // troca a dos produtos vendidos nele. Best-effort (nunca derruba a edição).
+  setProductSalesPaymentByAppointment: async (appointmentId: string, professionalId: string, paymentMethod: string | null): Promise<void> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb()
+        .from('product_sales')
+        .update({ payment_method: paymentMethod })
+        .eq('professional_id', professionalId)
+        .eq('appointment_id', appointmentId);
+      if (error && !isMissingTable(error) && !isMissingColumn(error)) {
+        console.warn('[produtos] forma de pagamento da comanda:', error.message);
+      }
+      return;
+    }
+    for (const s of mockDb.getProductSalesByProfessional(professionalId)) {
+      if (s.appointment_id === appointmentId) s.payment_method = paymentMethod;
+    }
   },
 
   deleteProductSale: async (id: string, professionalId: string): Promise<boolean> => {
