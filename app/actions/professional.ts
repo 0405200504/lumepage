@@ -20,6 +20,7 @@ import { normalizeWhatsapp } from '@/lib/whatsapp';
 import { validateSlug } from '@/lib/site/slug';
 import { normalizeBookingFont } from '@/lib/booking/fonts';
 import { locationIdForBooking } from '@/lib/locations/server';
+import { paymentKey } from '@/lib/payment';
 
 /**
  * Valida se a sessão atual é do profissional dono da informação ou do Super Admin.
@@ -96,6 +97,8 @@ export async function updateSettingsAction(professionalId: string, data: Partial
 
     // A letra do agendamento só aceita um id da lista (lib/booking/fonts.ts).
     const clean = 'booking_font' in data ? { ...data, booking_font: normalizeBookingFont(data.booking_font) } : data;
+    // A chave da recepção só aceita ligado/desligado.
+    if ('reception_enabled' in clean) clean.reception_enabled = clean.reception_enabled === true;
 
     const result = await dbService.upsertSettings({
       ...clean,
@@ -261,8 +264,17 @@ export async function updateAppointmentAction(
       ...(patch.status && { status: patch.status }),
     }, professionalId);
     if (!result) return { success: false, error: 'Agendamento não encontrado.' };
-    // Mantém a receita automática em sincronia com o status atual
-    await dbService.syncAppointmentRevenue(appointmentId).catch(() => {});
+    await Promise.all([
+      // Mantém a receita automática em sincronia com o status atual
+      dbService.syncAppointmentRevenue(appointmentId).catch(() => {}),
+      // A comanda é paga de uma vez: os produtos vendidos no atendimento seguem
+      // a forma de pagamento dele ("Não sei ainda" fica em branco no produto).
+      'paymentMethod' in patch
+        ? dbService.setProductSalesPaymentByAppointment(
+            appointmentId, professionalId, paymentKey(patch.paymentMethod) ? patch.paymentMethod! : null,
+          ).catch(() => {})
+        : null,
+    ]);
     revalidatePath('/dashboard/agenda');
     return { success: true, appointment: result };
   } catch (e: unknown) {

@@ -1,9 +1,12 @@
-import { brl } from '@/lib/format';
+import { brl, formatDateBR } from '@/lib/format';
 
 /**
- * Textos das notificações da profissional, no formato "venda aprovada":
- * título curto em cima e o valor embaixo. O ícone é o do app instalado
- * (no iPhone não dá para trocar por notificação).
+ * Textos das notificações da profissional: título curto em cima e o detalhe
+ * embaixo. O ícone é o do app instalado (no iPhone não dá para trocar por
+ * notificação).
+ *
+ * O aviso de agendamento novo NÃO leva o valor: as profissionais tiram print
+ * dele para postar. O dinheiro aparece só nos resumos de faturamento.
  */
 export interface PushPayload {
   title: string;
@@ -21,18 +24,57 @@ const congrats = (name?: string | null) => {
   return n ? `Parabéns, ${n}!` : 'Parabéns!';
 };
 
-/** Agendamento novo da cliente (página pública ou robô do WhatsApp). */
+/** "14h", "14h30", "9h05" — o horário como se fala. */
+function spokenTime(time: string): string {
+  const [h, m] = (time || '').split(':').map(Number);
+  if (!Number.isFinite(h)) return time || '';
+  return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
+}
+
+/**
+ * Agendamento novo marcado pela cliente na página pública:
+ * "João Silva, Corte + Barba, 22/12/2026 às 14h, em Cerquilho".
+ * Sem valor, de propósito (ver o comentário do topo).
+ */
 export function newBookingPush(input: {
-  priceCents: number;
+  clientName: string;
   serviceNames: string[];
   date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  /** Cidade do atendimento. Sem ela, a frase termina no horário. */
+  city?: string | null;
 }): PushPayload {
-  const services = input.serviceNames.join(' + ');
+  const client = (input.clientName || '').trim().replace(/\s+/g, ' ');
+  const services = input.serviceNames.map(s => s.trim()).filter(Boolean).join(' + ');
+  const when = `${formatDateBR(input.date)} às ${spokenTime(input.startTime)}`;
+  const city = (input.city || '').trim();
   return {
     title: 'Novo agendamento!',
-    // "Design de sobrancelha: R$ 150,00". Serviço sem preço (ex.: "sob consulta") fica só com o nome.
-    body: input.priceCents > 0 ? `${services}: ${brl(input.priceCents)}` : services,
+    body: [client, services, when].filter(Boolean).join(', ') + (city ? `, em ${city}` : ''),
     url: `/dashboard/agenda?data=${input.date}`,
+  };
+}
+
+/**
+ * Recepção: o cliente chegou e está aguardando ("João Silva chegou").
+ * Sai quando alguém marca a chegada no painel. Também sem valor.
+ */
+export function clientArrivedPush(input: {
+  appointmentId: string;
+  clientName: string;
+  serviceNames: string[];
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+}): PushPayload {
+  const client = (input.clientName || '').trim().replace(/\s+/g, ' ') || 'Seu cliente';
+  const services = input.serviceNames.map(s => s.trim()).filter(Boolean).join(' + ');
+  const when = `às ${spokenTime(input.startTime)}`;
+  return {
+    title: `${client} chegou`,
+    body: `${[services, when].filter(Boolean).join(', ')}. Está te esperando.`,
+    url: `/dashboard/agenda?data=${input.date}`,
+    // Marcar, desfazer e marcar de novo troca o aviso em vez de empilhar.
+    tag: `chegada-${input.appointmentId}`,
   };
 }
 

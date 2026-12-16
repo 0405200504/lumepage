@@ -1,6 +1,7 @@
 import { Appointment } from '@/types/database';
 // Formatação de data vive em lib/format.ts — um lugar só (ver o bug de data do admin).
 import { formatDateBR } from './format';
+import { withPresenceLink } from './appointments/presence';
 
 // Reexporte: várias telas já importam `formatDateBR` deste módulo.
 export { formatDateBR };
@@ -71,15 +72,17 @@ export function buildReminderLink(
   template?: string,
   /** {local}: onde vai ser o atendimento (lib/locations/places → placeForMessage). */
   local?: string,
+  /** Recepção ligada: o link em que o cliente confirma a presença vai no fim da mensagem. */
+  presenceUrl?: string | null,
 ): string {
   const phone = normalizeWhatsapp(appointment.client_whatsapp);
-  const msg = fillTemplate(template || DEFAULT_REMINDER, {
+  const msg = withPresenceLink(fillTemplate(template || DEFAULT_REMINDER, {
     nome: appointment.client_name?.split(' ')[0] || appointment.client_name,
     servico: appointment.service?.name || 'seu procedimento',
     data: formatDateBR(appointment.date),
     horario: appointment.start_time?.substring(0, 5),
     local,
-  });
+  }), presenceUrl);
   return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`;
 }
 

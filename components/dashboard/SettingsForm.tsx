@@ -110,6 +110,9 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
     'Para confirmar seu horário, é necessário um sinal de 50% via Pix. Envie o comprovante pelo WhatsApp após agendar. 💛'
   );
 
+  // Recepção (opcional): confirmação do cliente e aviso de chegada
+  const [receptionEnabled, setReceptionEnabled] = useState(settings?.reception_enabled ?? false);
+
   // Mantém os valores atuais do BD para não sobrescrever ao salvar as outras abas
   const whatsappConfirmation = settings?.whatsapp_confirmation_message ||
     'Oi, {nome}! Tudo bem? Passando para confirmar seu agendamento de {servico} no dia {data} às {horario}.';
@@ -155,7 +158,8 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         whatsapp_cancel_message: whatsappCancel,
         requires_deposit: requiresDeposit,
         deposit_instructions: depositInstructions,
-        booking_font: bookingFont
+        booking_font: bookingFont,
+        reception_enabled: receptionEnabled,
       });
 
       if (pRes.success && sRes.success) {
@@ -560,6 +564,31 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
                     className="field-input"
                   />
                 </div>
+              )}
+            </div>
+
+            {/* Recepção (opcional): confirmação do cliente e aviso de chegada */}
+            <div className="border-t border-n-200 pt-5 space-y-3">
+              <div className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  id="receptionEnabled"
+                  checked={receptionEnabled}
+                  onChange={(e) => setReceptionEnabled(e.target.checked)}
+                  className="h-4.5 w-4.5 mt-0.5 rounded-sm border-n-200 text-wine-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 cursor-pointer"
+                />
+                <label htmlFor="receptionEnabled" className="cursor-pointer">
+                  <span className="text-caption font-bold text-n-700 block">Usar a recepção: confirmação e chegada do cliente</span>
+                  <span className="text-caption text-n-600">Para quem tem recepcionista ou quer acompanhar quem confirmou. Desligado, nada muda na sua agenda.</span>
+                </label>
+              </div>
+
+              {receptionEnabled && (
+                <ul className="ml-7 space-y-1.5 text-caption text-n-600 list-disc pl-4">
+                  <li>O lembrete da véspera e o botão &quot;Enviar lembrete&quot; levam um link para o cliente confirmar a presença. Quando ele confirma, o horário aparece como &quot;Cliente confirmou&quot;.</li>
+                  <li>Na Agenda e em Agendamentos aparece o botão &quot;Chegou&quot;. Ao marcar, o seu celular recebe o aviso de que o cliente está esperando.</li>
+                  <li>O aviso chega nos aparelhos com as notificações do Lume ativadas.</li>
+                </ul>
               )}
             </div>
           </div>

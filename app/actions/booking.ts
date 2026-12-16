@@ -14,7 +14,7 @@ import { sendWhatsAppText } from '@/lib/uazapi';
 import { fillTemplate, formatDateBR, formatPriceBRL, normalizeWhatsapp } from '@/lib/whatsapp';
 import { pushToProfessional } from '@/lib/push/send';
 import { newBookingPush } from '@/lib/push/messages';
-import { isMultiPlace, locationIdForDate, publicPlaces, resolveLocation, placeForMessage } from '@/lib/locations/places';
+import { isMultiPlace, locationIdForDate, publicPlaces, resolveLocation, placeForMessage, cityForNotice } from '@/lib/locations/places';
 import { locationIdForBooking } from '@/lib/locations/server';
 
 /**
@@ -288,6 +288,7 @@ export async function createManualAppointmentAction(input: {
         waSettings.uazapi_url &&
         waSettings.uazapi_token
       ) {
+        const professional = await dbService.getProfessionalById(professionalId).catch(() => null);
         const msg = fillTemplate(waSettings.automation_booking_message, {
           nome: clientName.trim().split(' ')[0],
           servico: formatServiceNames(services),
@@ -476,13 +477,21 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
       console.error('Falha ao aplicar confirmação automática:', e);
     }
 
-    // 5. Notificação no aparelho da profissional ("Novo agendamento!").
+    // O local do agendamento, só para quem atende em mais de um: serve à
+    // notificação e à mensagem de confirmação logo abaixo.
+    const bookedPlace = multiPlace ? resolveLocation(locationId, locations) : null;
+
+    // 5. Notificação no aparelho da profissional ("Novo agendamento!"): quem
+    // marcou, o quê e quando. Sem o valor — elas postam o print. A cidade só
+    // entra para quem atende em mais de um lugar (num lugar só, ela já sabe).
     // Quem marcou pela Ana foi a própria profissional: não precisa avisar.
     if (!(isInternalCall && input.fromAssistant)) {
       await pushToProfessional(professionalId, newBookingPush({
-        priceCents: sumPriceCents(activeServices),
+        clientName,
         serviceNames: activeServices.map(s => s.name),
         date,
+        startTime,
+        city: cityForNotice(bookedPlace),
       }));
     }
 
@@ -511,7 +520,7 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
           profissional: professional?.name || '',
           preco: formatPriceBRL(sumPriceCents(activeServices)),
           forma_pagamento: input.paymentMethod || '',
-          local: placeForMessage(multiPlace ? resolveLocation(locationId, locations) : null, professional),
+          local: placeForMessage(bookedPlace, professional),
         }, waSettings.custom_variables);
         const ok = await sendWhatsAppText(waSettings.uazapi_url, waSettings.uazapi_token, cleanPhone, msg);
         if (ok) {

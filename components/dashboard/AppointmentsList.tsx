@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState } from 'react';
-import { PAYMENT_METHODS as PAYMENT_OPTIONS, PAYMENT_UNDECIDED, paymentKey } from '@/lib/payment';
-import { Modal } from '../ui/Modal';
+import React, { useMemo, useState } from 'react';
+import { PAYMENT_METHODS as PAYMENT_OPTIONS, PAYMENT_UNDECIDED } from '@/lib/payment';
 import { useRouter } from 'next/navigation';
-import { Appointment, Setting, AppointmentStatus, Service, Client } from '@/types/database';
+import { Appointment, Setting, AppointmentStatus, Service, Client, Product, ProductSale } from '@/types/database';
 import {
   MessageCircle, Check, X, CheckCircle, Ban, Bell, Trash2, Plus, Pencil, RotateCcw, MoreHorizontal,
+  DoorOpen, UserCheck,
 } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import { Portal } from '../ui/Portal';
@@ -22,9 +22,13 @@ import {
   getTrashedAppointmentsAction, restoreAppointmentAction, purgeAppointmentAction,
 } from '@/app/actions/professional';
 import { createManualAppointmentAction } from '@/app/actions/booking';
-import { statusMeta } from '@/lib/appointments/status';
+import { appointmentStatusMeta } from '@/lib/appointments/status';
+import { canMarkArrival, wantsPresenceLink } from '@/lib/appointments/presence';
+import { useReception } from './useReception';
 import { resolveAppointmentServices, sumPriceCents, sumDurationMinutes, formatServiceNames, serviceIdsOf } from '@/lib/appointments/services';
 import { buildReminderLink, buildWhatsappLink, fillTemplate, formatDateBR, formatPriceBRL } from '@/lib/whatsapp';
+import { productSaleRevenueCents } from '@/lib/finance';
+import { FinishAppointmentModal } from './FinishAppointmentModal';
 
 const PAYMENT_METHODS: string[] = [...PAYMENT_OPTIONS, PAYMENT_UNDECIDED];
 
@@ -34,6 +38,12 @@ interface AppointmentsListProps {
   settings: Setting | null;
   services?: Service[];
   clients?: Client[];
+  /** Catálogo de produtos: com algum à venda, finalizar pergunta se a cliente vai levar. */
+  products?: Product[];
+  /** Vendas de produto: as ligadas a um atendimento aparecem na linha dele. */
+  productSales?: ProductSale[];
+  /** Recepção ligada: link de confirmação de cada horário, para ir junto no lembrete. */
+  presenceLinks?: Record<string, string>;
 }
 
 // Duração real usada no agendamento (fim − início, em minutos)
@@ -57,9 +67,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   settings,
   services = [],
   clients = [],
+  products = [],
+  productSales = [],
+  presenceLinks,
 }) => {
   const router = useRouter();
   const { success, error, info } = useToast();
+  // Recepção (opcional, em Configurações): "Cliente confirmou" e "Chegou".
+  const receptionOn = !!settings?.reception_enabled;
+  const reception = useReception({ professionalId, onChanged: () => router.refresh() });
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   // Celular: as ações de um horário ficam dobradas atrás do "⋯"; só um
@@ -106,6 +122,18 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   const apptServices = (app: Appointment) => resolveAppointmentServices(app, services);
   const apptServiceLabel = (app: Appointment) => formatServiceNames(apptServices(app)) || app.service?.name || 'Serviço';
   const apptTotalCents = (app: Appointment) => sumPriceCents(apptServices(app));
+
+  // Produtos que saíram na comanda de cada atendimento (vendas com vínculo).
+  const comandaByAppt = useMemo(() => {
+    const map = new Map<string, ProductSale[]>();
+    for (const sale of productSales) {
+      if (!sale.appointment_id) continue;
+      const list = map.get(sale.appointment_id) ?? [];
+      list.push(sale);
+      map.set(sale.appointment_id, list);
+    }
+    return map;
+  }, [productSales]);
 
   // Campo vazio → mostra TODAS as clientes cadastradas (a profissional só seleciona).
   // Com texto → filtra por nome; se digitou números, também casa pelo WhatsApp.
@@ -202,15 +230,10 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   const [showCancelDialog, setShowCancelDialog] = useState(false);
   const [cancellationReason, setCancellationReason] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  // Finalizar: pergunta como foi pago, que é quando a profissional sabe.
+  // Finalizar: a janela pergunta como foi pago e, para quem vende produto, se
+  // a cliente vai levar algum (a comanda).
   const [finishing, setFinishing] = useState<Appointment | null>(null);
-  const [finishPay, setFinishPay] = useState('');
-  const [finishBusy, setFinishBusy] = useState(false);
-  const openFinish = (app: Appointment) => {
-    setFinishing(app);
-    // Já vem marcado o que a cliente escolheu ao agendar, se ela escolheu.
-    setFinishPay(paymentKey(app.payment_method) ? (app.payment_method || '') : '');
-  };
+  const openFinish = (app: Appointment) => setFinishing(app);
 
   const filteredAppointments = initialAppointments.filter(app => {
     const matchesSearch =
@@ -271,20 +294,6 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         apps: apps.sort((x, y) => x.start_time.localeCompare(y.start_time)),
       }));
   })();
-
-  const confirmFinish = async () => {
-    if (!finishing) return;
-    const app = finishing;
-    setFinishBusy(true);
-    try {
-      if (finishPay && finishPay !== (app.payment_method || '')) {
-        const res = await updateAppointmentAction(app.id, professionalId, { paymentMethod: finishPay });
-        if (!res.success) { error('Falha', res.error || 'Não foi possível salvar a forma de pagamento.'); return; }
-      }
-      setFinishing(null);
-      await handleUpdateStatus(app.id, 'completed', undefined, app.status);
-    } finally { setFinishBusy(false); }
-  };
 
   const handleUpdateStatus = async (id: string, status: AppointmentStatus, reason?: string, prevStatus?: AppointmentStatus) => {
     setUpdatingId(id);
@@ -427,7 +436,9 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
 
   // Lembrete (24h) — abre WhatsApp com mensagem pronta
   const handleReminder = (app: Appointment) => {
-    window.open(buildReminderLink(app, settings?.whatsapp_confirmation_message), '_blank');
+    // Recepção ligada: o lembrete leva o link para o cliente confirmar a presença.
+    const presenceUrl = receptionOn && wantsPresenceLink(app, hojeISO) ? presenceLinks?.[app.id] : undefined;
+    window.open(buildReminderLink(app, settings?.whatsapp_confirmation_message, undefined, presenceUrl), '_blank');
     info('Lembrete pronto', 'Abrimos o WhatsApp com a mensagem preenchida.');
   };
 
@@ -449,6 +460,43 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   const iconLabel = 'text-caption font-bold leading-none';
 
   // Ações de um agendamento — reutilizadas na tabela (desktop) e nos cards (mobile)
+  // Recepção: "Chegou" só no dia do atendimento; "Confirmou" enquanto o horário não passou.
+  const canToggleArrival = (app: Appointment) =>
+    receptionOn && app.status === 'confirmed' && (!!app.arrived_at || canMarkArrival(app, hojeISO));
+  const canToggleClientConfirmed = (app: Appointment) =>
+    receptionOn && app.status === 'confirmed' && app.date >= hojeISO;
+  const hasReceptionToggles = (app: Appointment) => canToggleArrival(app) || canToggleClientConfirmed(app);
+
+  /** Os dois liga/desliga da recepção. Marcado, o botão fica pintado; outro toque desfaz. */
+  const receptionToggles = (app: Appointment) => (
+    <>
+      {canToggleArrival(app) && (
+        <button
+          onClick={() => reception.setArrived(app, !app.arrived_at)}
+          disabled={reception.busyId === app.id}
+          aria-pressed={!!app.arrived_at}
+          title={app.arrived_at ? 'Desmarcar a chegada' : 'O cliente chegou: avisa o celular da profissional'}
+          className={`${iconBtn} ${app.arrived_at ? 'bg-[color:var(--color-signal-bg)] text-[color:var(--color-signal-ink)]' : 'hover:bg-n-50 text-n-600 border border-n-200'}`}
+        >
+          <DoorOpen className="h-4 w-4" />
+          <span className={iconLabel}>Chegou</span>
+        </button>
+      )}
+      {canToggleClientConfirmed(app) && (
+        <button
+          onClick={() => reception.setClientConfirmed(app, !app.client_confirmed_at)}
+          disabled={reception.busyId === app.id}
+          aria-pressed={!!app.client_confirmed_at}
+          title={app.client_confirmed_at ? 'Desmarcar a confirmação do cliente' : 'O cliente confirmou que vem'}
+          className={`${iconBtn} ${app.client_confirmed_at ? 'bg-success-bg text-success' : 'hover:bg-n-50 text-n-600 border border-n-200'}`}
+        >
+          <UserCheck className="h-4 w-4" />
+          <span className={iconLabel}>Confirmou</span>
+        </button>
+      )}
+    </>
+  );
+
   const AppointmentActions = ({ app }: { app: Appointment }) => (
     <>
       {app.status === 'pending' && (
@@ -589,7 +637,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
               <div className="card p-0 overflow-hidden mt-1">
                 <ul className="divide-y divide-line">
                   {apps.map((app) => {
-                    const m = statusMeta(app.status);
+                    const m = appointmentStatusMeta(app, receptionOn);
                     return (
                       <li key={app.id} className="group relative transition-ui hover:bg-n-25">
                         {/* Barra de 3px do status na aresta esquerda — a mesma
@@ -611,6 +659,12 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                               {apptServiceLabel(app)} · {realDurationMin(app)}MIN
                               {apptTotalCents(app) > 0 ? ` · ${formatPriceBRL(apptTotalCents(app))}` : ''}
                             </p>
+                            {/* O que a cliente levou na comanda deste atendimento. */}
+                            {comandaByAppt.get(app.id)?.map(sale => (
+                              <p key={sale.id} className="mono-micro text-n-500 truncate mt-1">
+                                + {sale.quantity > 1 ? `${sale.quantity}× ` : ''}{sale.product_name} · {formatPriceBRL(productSaleRevenueCents(sale))}
+                              </p>
+                            ))}
                             {/* Celular: o status vem aqui embaixo, em vez de disputar
                                 a largura com o nome na mesma linha. */}
                             <span className="lg:hidden mt-1.5 block"><StatusLabel tone={m.tone}>{m.label}</StatusLabel></span>
@@ -634,6 +688,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                             <div className="hidden lg:flex items-center gap-1.5 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100">
                               <AppointmentActions app={app} />
                             </div>
+                            {/* Recepção: no hover, o selo dá lugar aos botões que
+                                mudam o próprio selo. Fora do hover eles não ocupam
+                                largura; reservados como as outras ações, tiravam
+                                metade do espaço do nome e do serviço a 1280px. */}
+                            {hasReceptionToggles(app) && (
+                              <div className="hidden lg:group-hover:flex lg:group-focus-within:flex items-center gap-1.5">
+                                {receptionToggles(app)}
+                              </div>
+                            )}
                             <StatusPill tone={m.tone} className="max-lg:hidden shrink-0 lg:group-hover:hidden lg:group-focus-within:hidden">
                               {m.label}
                             </StatusPill>
@@ -653,6 +716,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                         </div>
                         {openActions === app.id && (
                           <div className="lg:hidden flex items-center gap-1 flex-wrap px-4 pb-3 pt-2 border-t border-line">
+                            {receptionToggles(app)}
                             <AppointmentActions app={app} />
                           </div>
                         )}
@@ -1068,45 +1132,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         </Portal>
       )}
 
-      {/* Finalizar atendimento: como foi pago */}
-      <Modal
-        open={!!finishing}
+      {/* Finalizar atendimento: a comanda (produtos + como foi pago) */}
+      <FinishAppointmentModal
+        key={finishing?.id ?? 'fechada'}
+        appointment={finishing}
         onClose={() => setFinishing(null)}
-        busy={finishBusy}
-        trail={['Agendamentos', 'Finalizar']}
-        title="Como foi pago?"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setFinishing(null)} disabled={finishBusy}>Cancelar</Button>
-            <Button onClick={confirmFinish} loading={finishBusy}>Finalizar atendimento</Button>
-          </>
-        }
-      >
-        {finishing && (
-          <div className="space-y-3">
-            <p className="text-body-sm text-n-600">
-              {finishing.client_name} · {apptServiceLabel(finishing)}
-            </p>
-            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Forma de pagamento">
-              {PAYMENT_OPTIONS.map(method => {
-                const on = finishPay === method;
-                return (
-                  <button key={method} type="button" role="radio" aria-checked={on}
-                    onClick={() => setFinishPay(on ? '' : method)}
-                    className={`py-2.5 px-3 rounded-xl text-caption font-semibold border transition-ui text-left ${
-                      on ? 'bg-wine-700 text-white border-wine-700' : 'bg-white text-n-600 border-n-200 hover:border-wine-700/40'
-                    }`}>
-                    {method}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-caption text-n-500">
-              Com a forma de pagamento, o financeiro desconta a taxa da maquininha. Se não souber agora, finalize assim mesmo e informe depois em Editar.
-            </p>
-          </div>
-        )}
-      </Modal>
+        professionalId={professionalId}
+        services={services}
+        products={products}
+      />
     </div>
   );
 };

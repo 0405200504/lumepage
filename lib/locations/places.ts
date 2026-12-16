@@ -166,3 +166,14 @@ export function placeForMessage(
   }
   return fallback ? placeLine(fallback) : '';
 }
+
+/**
+ * Cidade de um atendimento, para a notificação ("em Cerquilho"). Só existe
+ * para quem atende em mais de um lugar: é a do local do agendamento (ou o nome
+ * dele, se a cidade ficou em branco). Quem atende num lugar só não precisa que
+ * a notificação diga onde: sem local, devolve vazio.
+ */
+export function cityForNotice(place: { name?: string | null; city?: string | null } | null): string {
+  if (!place) return '';
+  return (place.city || '').trim() || (place.name || '').trim();
+}

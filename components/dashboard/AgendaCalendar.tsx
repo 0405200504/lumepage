@@ -4,13 +4,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ChevronLeft, ChevronRight, ChevronDown, CalendarDays, CalendarRange, LayoutGrid,
-  X, MessageCircle, Clock, PartyPopper, NotebookPen, Plus, Check, Trash2, GripVertical, Pencil,
+  X, MessageCircle, Clock, PartyPopper, NotebookPen, Plus, Check, CheckCircle, Trash2, GripVertical, Pencil,
   SlidersHorizontal, Lock, UtensilsCrossed, Layers, Moon,
 } from 'lucide-react';
-import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay, ProfessionalLocation } from '@/types/database';
+import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay, ProfessionalLocation, Product } from '@/types/database';
 import { isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation, placeForMessage } from '@/lib/locations/places';
 import { getHolidayMap, Holiday } from '@/lib/holidays/brazil';
-import { statusMeta } from '@/lib/appointments/status';
+import { statusMeta, appointmentStatusMeta, type StatusMeta } from '@/lib/appointments/status';
+import { canMarkArrival, wantsPresenceLink } from '@/lib/appointments/presence';
 import { buildReminderLink, formatPriceBRL } from '@/lib/whatsapp';
 import { createTaskAction, toggleTaskAction, deleteTaskAction, updateTaskAction } from '@/app/actions/crm';
 import { deleteAppointmentAction, updateAppointmentAction } from '@/app/actions/professional';
@@ -18,6 +19,8 @@ import { PAYMENT_METHODS, PAYMENT_UNDECIDED } from '@/lib/payment';
 import { resolveAppointmentServices, formatServiceNames, serviceIdsOf, sumDurationMinutes, sumPriceCents } from '@/lib/appointments/services';
 import { AppointmentStatus } from '@/types/database';
 import { QuickAppointmentModal } from './QuickAppointmentModal';
+import { FinishAppointmentModal } from './FinishAppointmentModal';
+import { useReception } from './useReception';
 import { QuickAddFab } from '../ui/QuickAddFab';
 import { Button } from '../ui/Button';
 import { Segmented } from '../ui/Segmented';
@@ -25,7 +28,7 @@ import { MonoTrail } from '../ui/Mono';
 import { StatusLabel } from '../ui/StatusDot';
 import { StatusPill } from '../ui/StatusPill';
 import { EmptyState } from '../ui/EmptyState';
-import { CalendarPlus, CalendarClock, ShoppingBag, MapPin } from 'lucide-react';
+import { CalendarPlus, CalendarClock, ShoppingBag, MapPin, DoorOpen, UserCheck } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 
 type View = 'year' | 'month' | 'week' | 'day';
@@ -43,8 +46,23 @@ interface AgendaCalendarProps {
   extraDays?: ExtraDay[];
   /** Locais de atendimento: com dois ou mais, o dia e cada agendamento mostram onde. */
   locations?: ProfessionalLocation[];
+  /** Catálogo de produtos: com algum à venda, finalizar pergunta se a cliente vai levar. */
+  products?: Product[];
   /** Dia em que a agenda abre (YYYY-MM-DD). Sem ele, hoje. */
   initialDate?: string;
+  /** Recepção ligada (Configurações): mostra "Cliente confirmou" e "Chegou" e os botões de marcar. */
+  receptionEnabled?: boolean;
+  /** Recepção: link de confirmação de cada horário, para ir junto no lembrete. */
+  presenceLinks?: Record<string, string>;
+}
+
+/** O que o painel do dia precisa para a recepção. */
+interface DayReception {
+  todayISO: string;
+  busyId: string | null;
+  onArrived: (a: Appointment, arrived: boolean) => void;
+  onClientConfirmed: (a: Appointment, confirmed: boolean) => void;
+  linkOf: (a: Appointment) => string | undefined;
 }
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -72,7 +90,7 @@ const apptDragStart = (e: React.DragEvent, apptId: string) => {
 };
 
 export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
-  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], initialDate,
+  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], initialDate, receptionEnabled = false, presenceLinks,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -89,6 +107,23 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   const [appts, setAppts] = useState<Appointment[]>(appointments);
   const [dragOverISO, setDragOverISO] = useState<string | null>(null);
   const [quickBook, setQuickBook] = useState<{ date: string; time?: string } | null>(null);
+  // Atendimento sendo finalizado (a comanda: produtos + como foi pago).
+  const [finishing, setFinishing] = useState<Appointment | null>(null);
+
+  // Recepção (opcional): o rótulo do horário ganha "Cliente confirmou" e "Chegou".
+  const metaOf = (a: Appointment): StatusMeta => appointmentStatusMeta(a, receptionEnabled);
+  const reception = useReception({
+    professionalId,
+    onChanged: (id, patch) => setAppts(list => list.map(x => (x.id === id ? { ...x, ...patch } : x))),
+  });
+  const todayISO = isoOf(today);
+  const dayReception: DayReception | undefined = receptionEnabled ? {
+    todayISO,
+    busyId: reception.busyId,
+    onArrived: (a, v) => { void reception.setArrived(a, v); },
+    onClientConfirmed: (a, v) => { void reception.setClientConfirmed(a, v); },
+    linkOf: (a) => (wantsPresenceLink(a, todayISO) ? presenceLinks?.[a.id] : undefined),
+  } : undefined;
 
   // --- Filtros + opções avançadas (estilo painel lateral) ---
   const [filterStatus, setFilterStatus] = useState<'all' | AppointmentStatus>('all');
@@ -285,7 +320,8 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
     const startTime = hhmmss(startMin);
     const endTime = hhmmss(startMin + dur);
     if (a.date === dateIso && a.start_time.startsWith(startTime.slice(0, 5))) return; // sem mudança
-    setAppts(list => list.map(x => x.id === apptId ? { ...x, date: dateIso, start_time: startTime, end_time: endTime } : x));
+    // Recepção: remarcou → "cliente confirmou" e "chegou" eram do horário antigo (o servidor também limpa).
+    setAppts(list => list.map(x => x.id === apptId ? { ...x, date: dateIso, start_time: startTime, end_time: endTime, client_confirmed_at: null, arrived_at: null } : x));
     const res = await updateAppointmentAction(apptId, professionalId, { date: dateIso, startTime, endTime });
     if (!res.success) { 
       setAppts(appointments); 
@@ -468,6 +504,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
               const m = statusMeta(st);
               return <StatusLabel key={st} tone={m.tone}>{m.label}</StatusLabel>;
             })}
+            {receptionEnabled && <StatusLabel tone="signal">Chegou</StatusLabel>}
             {/* "Livre" entra na legenda porque o tracejado agora SIGNIFICA algo
                 na grade — e um código só é código quando está explicado. */}
             <span className="inline-flex items-center gap-1.5">
@@ -511,14 +548,14 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
 
           {view === 'day' && (
             <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} placeOfDay={placeOfDay} />
+            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} placeOfDay={placeOfDay} metaOf={metaOf} />
             </div>
           )}
           {view === 'month' && (
-            <MonthView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} activeOf={activeOf} onSelectDay={setSelectedISO} dropProps={dropProps} dragOverISO={dragOverISO} />
+            <MonthView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} activeOf={activeOf} onSelectDay={setSelectedISO} dropProps={dropProps} dragOverISO={dragOverISO} metaOf={metaOf} />
           )}
           {view === 'week' && (
-            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} placeOfDay={placeOfDay} />
+            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} placeOfDay={placeOfDay} metaOf={metaOf} />
           )}
           {view === 'year' && (
             <YearView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} activeOf={activeOf} onPickMonth={(m: number) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />
@@ -561,9 +598,24 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
           onRemoveTask={removeT}
           onRemoveAppt={removeAppt}
           onEditAppt={editAppt}
+          onFinishAppt={setFinishing}
           onQuickBook={(iso: string) => { setSelectedISO(null); setQuickBook({ date: iso }); }}
+          metaOf={metaOf}
+          reception={dayReception}
         />
       )}
+
+      {/* Depois do painel do dia no DOM: abre por cima dele. */}
+      <FinishAppointmentModal
+        key={finishing?.id ?? 'fechada'}
+        appointment={finishing}
+        onClose={() => setFinishing(null)}
+        professionalId={professionalId}
+        services={services}
+        products={products}
+        origin="Agenda"
+        onChanged={(id, patch) => setAppts(list => list.map(x => (x.id === id ? { ...x, ...patch } : x)))}
+      />
 
       {quickBook && (
         <QuickAppointmentModal
@@ -760,7 +812,7 @@ const TaskChip: React.FC<{ task: Task; onOpen?: () => void; compact?: boolean }>
 );
 
 /* ---------------- MÊS ---------------- */
-const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, activeOf, onSelectDay, dropProps, dragOverISO }) => {
+const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, activeOf, onSelectDay, dropProps, dragOverISO, metaOf }) => {
   const gridStart = startOfWeek(startOfMonth(cursor));
   const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
   return (
@@ -796,7 +848,7 @@ const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holid
               {hasBlock && !holiday && <div className="mt-1 text-micro font-semibold text-n-500 truncate">Bloqueio</div>}
               <div className="mt-1 space-y-1">
                 {appts.slice(0, 2).map((a: Appointment) => {
-                  const m = statusMeta(a.status);
+                  const m: StatusMeta = metaOf(a);
                   return (
                     <div key={a.id} className={`flex items-center gap-1 truncate rounded-badge border overflow-hidden ${m.block}`}>
                       <span className={`w-[3px] self-stretch shrink-0 ${m.bar}`} aria-hidden />
@@ -859,7 +911,7 @@ const OffHoursBands: React.FC<{ ranges: [number, number][]; yOf: (m: number) => 
   </>
 );
 
-const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, placeOfDay }) => {
+const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, placeOfDay, metaOf }) => {
   const iso = isoOf(cursor);
   const isToday = sameDay(cursor, today);
   const holiday = holidayMap[iso];
@@ -1107,7 +1159,7 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
 
               {/* Agendamentos */}
               {placed.map(({ a, s, e, lane }) => {
-                const m = statusMeta(a.status);
+                const m: StatusMeta = metaOf(a);
                 const widthPct = 100 / laneCount;
                 const height = Math.max((e - s) * PXM, 22);
                 const off = isOffHours(work, s, e);
@@ -1287,7 +1339,7 @@ const MobileAgendaChrome: React.FC<{
 };
 
 /* ---------------- SEMANA (grade de horários, colunas por dia) ---------------- */
-const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends, placeOfDay }) => {
+const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends, placeOfDay, metaOf }) => {
   const ws = startOfWeek(cursor);
   const allDays = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const days = showWeekends ? allDays : allDays.filter(d => d.getDay() !== 0 && d.getDay() !== 6);
@@ -1453,7 +1505,7 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
 
                 {/* Agendamentos */}
                 {placed.map(({ a, s, e, lane }) => {
-                  const m = statusMeta(a.status);
+                  const m: StatusMeta = metaOf(a);
                   const w = 100 / laneCount;
                   const height = Math.max((e - s) * PXM, 20);
                   const off = isOffHours(work, s, e);
@@ -1551,8 +1603,14 @@ const DayDetail: React.FC<{
   onAddTask: (iso: string, content: string, time: string) => Promise<{ success: boolean; error?: string }>;
   onToggleTask: (t: Task) => void; onRemoveTask: (t: Task) => void; onRemoveAppt: (id: string) => void;
   onEditAppt: (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => Promise<boolean>;
+  /** Abre a janela de finalizar (comanda) do atendimento. */
+  onFinishAppt: (a: Appointment) => void;
   onQuickBook: (iso: string) => void;
-}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onQuickBook }) => {
+  /** Rótulo do horário (com a recepção ligada, inclui "Cliente confirmou" e "Chegou"). */
+  metaOf: (a: Appointment) => StatusMeta;
+  /** Recepção ligada: os botões de marcar. Sem isto, o painel é o de sempre. */
+  reception?: DayReception;
+}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, reception }) => {
   const [y, mo, d] = iso.split('-').map(Number);
   const dateObj = new Date(y, mo - 1, d);
   const longLabel = `${WEEKDAYS_SHORT[dateObj.getDay()]}, ${d} de ${MONTHS[mo - 1]} de ${y}`;
@@ -1682,7 +1740,7 @@ const DayDetail: React.FC<{
                 }
               />
             ) : ordered.map((a) => {
-              const m = statusMeta(a.status);
+              const m: StatusMeta = metaOf(a);
               const isEditing = editingId === a.id;
               return (
                 <div key={a.id} className="card mb-2 p-0 overflow-hidden">
@@ -1736,17 +1794,61 @@ const DayDetail: React.FC<{
                     />
                   )}
 
-                  {/* Lembrete — só quando não está editando */}
+                  {/* Finalizar e lembrete — só quando não está editando */}
                   {!isEditing && a.status !== 'cancelled' && (
-                    <div className="px-4 pb-4">
+                    <div className="px-4 pb-4 flex flex-wrap items-center gap-2">
+                      {a.status === 'confirmed' && (
+                        <button
+                          type="button"
+                          onClick={() => onFinishAppt(a)}
+                          className="tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold text-white bg-wine-700 hover:bg-wine-800 border border-wine-700 hover:border-wine-800 rounded-chip transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
+                        >
+                          <CheckCircle className="h-4 w-4" aria-hidden /> Finalizar
+                        </button>
+                      )}
                       <a
-                        href={buildReminderLink(a, reminderTemplate, placeMsgOfAppt?.(a))}
+                        href={buildReminderLink(a, reminderTemplate, placeMsgOfAppt?.(a), reception?.linkOf(a))}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold text-success bg-success-bg hover:bg-success hover:text-white border border-success-border hover:border-success rounded-chip transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
                       >
                         <MessageCircle className="h-4 w-4" aria-hidden /> Enviar lembrete
                       </a>
+                    </div>
+                  )}
+
+                  {/* Recepção (opcional): o cliente confirmou e o cliente chegou.
+                      São liga/desliga — um toque errado se corrige no mesmo botão. */}
+                  {!isEditing && reception && a.status === 'confirmed' && (
+                    <div className="px-4 pb-4 -mt-1 flex flex-wrap items-center gap-2" role="group" aria-label={`Recepção de ${a.client_name}`}>
+                      <button
+                        type="button"
+                        aria-pressed={!!a.client_confirmed_at}
+                        disabled={reception.busyId === a.id}
+                        onClick={() => reception.onClientConfirmed(a, !a.client_confirmed_at)}
+                        className={`tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold rounded-chip border transition-ui disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${
+                          a.client_confirmed_at
+                            ? 'bg-success-bg text-success border-success-border'
+                            : 'bg-surface text-n-700 border-line hover:bg-n-50'
+                        }`}
+                      >
+                        <UserCheck className="h-4 w-4" aria-hidden /> Cliente confirmou
+                      </button>
+                      {(a.arrived_at || canMarkArrival(a, reception.todayISO)) && (
+                        <button
+                          type="button"
+                          aria-pressed={!!a.arrived_at}
+                          disabled={reception.busyId === a.id}
+                          onClick={() => reception.onArrived(a, !a.arrived_at)}
+                          className={`tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold rounded-chip border transition-ui disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${
+                            a.arrived_at
+                              ? 'bg-[color:var(--color-signal-bg)] text-[color:var(--color-signal-ink)] border-transparent'
+                              : 'bg-surface text-n-700 border-line hover:bg-n-50'
+                          }`}
+                        >
+                          <DoorOpen className="h-4 w-4" aria-hidden /> Chegou
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

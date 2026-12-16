@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache';
 import { dbService } from '@/lib/supabase/db';
 import { authorizeProfessional } from '@/lib/auth/authorize-professional';
 import { isDemo } from '@/lib/demo';
-import type { Product, ProductSale } from '@/types/database';
+import { buildSaleRows, recordSales, saleRowsTotalCents, validSaleItems, type SaleItemInput } from '@/lib/products/comanda';
+import type { Product } from '@/types/database';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -97,13 +98,6 @@ export async function deleteProductAction(professionalId: string, productId: str
 }
 
 // ===================== VENDAS =====================
-export interface SaleItemInput {
-  productId: string;
-  quantity: number;
-  /** Preço cobrado por unidade. Sem ele, vale o preço do catálogo. */
-  unitPriceCents?: number;
-}
-
 /**
  * Registra uma venda de um ou mais produtos. Cada produto vira uma linha em
  * product_sales com o nome, o preço cobrado e o custo DAQUELE momento — o que
@@ -122,16 +116,12 @@ export async function sellProductsAction(professionalId: string, input: {
     if (isDemo(professionalId)) return { success: true as const, totalCents: 0 };
     if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
 
-    const items = (input.items || []).filter(i => i && i.productId && Number(i.quantity) > 0);
+    const items = validSaleItems(input.items);
     if (!items.length) return { success: false as const, error: 'Escolha pelo menos um produto.' };
 
     const today = todayInSaoPaulo();
     const date = input.date && DATE_RE.test(input.date) ? input.date : today;
     if (date > today) return { success: false as const, error: 'A data da venda não pode ser no futuro.' };
-
-    // Só os produtos DELA: um id de outra conta não casa com nada.
-    const catalog = await dbService.getProductsByProfessional(professionalId);
-    const byId = new Map(catalog.map(p => [p.id, p]));
 
     // Cliente: se veio o id, tem de ser cliente dela; o nome vem do cadastro.
     let clientId: string | null = null;
@@ -144,37 +134,24 @@ export async function sellProductsAction(professionalId: string, input: {
       }
     }
 
-    const rows: Omit<ProductSale, 'id' | 'created_at'>[] = [];
-    for (const item of items) {
-      const product = byId.get(item.productId);
-      if (!product) return { success: false as const, error: 'Um dos produtos não existe mais. Atualize a página e tente de novo.' };
-      const quantity = Math.floor(Number(item.quantity));
-      if (quantity < 1 || quantity > 999) return { success: false as const, error: `Quantidade inválida para ${product.name}.` };
-      rows.push({
-        professional_id: professionalId,
-        product_id: product.id,
-        product_name: product.name,
-        quantity,
-        unit_price_cents: item.unitPriceCents !== undefined ? cents(item.unitPriceCents) : product.price_cents,
-        unit_cost_cents: product.cost_cents || 0,
-        client_id: clientId,
-        client_name: clientName,
-        payment_method: (input.paymentMethod || '').trim() || null,
-        date,
-        notes: (input.notes || '').trim() || null,
-      });
-    }
+    // Só os produtos DELA: um id de outra conta não casa com nada.
+    const catalog = await dbService.getProductsByProfessional(professionalId);
+    const built = buildSaleRows(catalog, items, {
+      professionalId,
+      clientId,
+      clientName,
+      paymentMethod: (input.paymentMethod || '').trim() || null,
+      date,
+      notes: input.notes,
+    });
+    if (built.error !== undefined) return { success: false as const, error: built.error };
 
-    const sales = await dbService.createProductSales(rows);
-    // Baixa do estoque depois de gravada a venda: se a baixa falhar, o
-    // faturamento continua certo e o estoque se corrige à mão.
-    for (const row of rows) {
-      if (row.product_id) await dbService.adjustProductStock(row.product_id, professionalId, -row.quantity).catch(() => {});
-    }
+    // Grava e baixa o estoque (a baixa vem depois: se falhar, o faturamento
+    // continua certo e o estoque se corrige à mão).
+    const sales = await recordSales(professionalId, built.rows);
 
     revalidateMoney();
-    const totalCents = rows.reduce((s, r) => s + r.quantity * r.unit_price_cents, 0);
-    return { success: true as const, sales, totalCents };
+    return { success: true as const, sales, totalCents: saleRowsTotalCents(built.rows) };
   } catch (e: unknown) {
     return { success: false as const, error: e instanceof Error ? e.message : 'Erro ao registrar a venda.' };
   }

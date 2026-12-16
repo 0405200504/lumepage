@@ -1,7 +1,7 @@
-import { AppointmentStatus } from '@/types/database';
+import type { Appointment, AppointmentStatus } from '@/types/database';
 
 /** Tons semânticos do design system (components/ui/StatusPill). */
-export type StatusTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info';
+export type StatusTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'signal';
 
 export interface StatusMeta {
   label: string;
@@ -75,4 +75,53 @@ export const STATUS_META: Record<AppointmentStatus, StatusMeta> = {
 
 export function statusMeta(status: AppointmentStatus): StatusMeta {
   return STATUS_META[status] || STATUS_META.pending;
+}
+
+/* =========================================================
+   RECEPÇÃO (opcional por conta — settings.reception_enabled)
+   ---------------------------------------------------------
+   "Cliente confirmou" e "Chegou" não são status novos: são marcas por cima
+   de um horário CONFIRMADO (colunas client_confirmed_at e arrived_at, da
+   migração v58). Quem olha `status` — faturamento, lembretes, relatórios —
+   continua enxergando "confirmado"; só o rótulo na tela fica mais preciso.
+   ========================================================= */
+
+export type PresenceStage = 'client_confirmed' | 'arrived';
+
+type PresenceFields = Pick<Appointment, 'status' | 'client_confirmed_at' | 'arrived_at'>;
+
+/** Em que ponto da recepção o horário está. Só existe para horário confirmado. */
+export function presenceStage(appt: PresenceFields): PresenceStage | null {
+  if (appt.status !== 'confirmed') return null;
+  if (appt.arrived_at) return 'arrived';
+  if (appt.client_confirmed_at) return 'client_confirmed';
+  return null;
+}
+
+const PRESENCE_META: Record<PresenceStage, StatusMeta> = {
+  // Mesma família do "Confirmado": é a mesma notícia boa, dita com mais certeza.
+  client_confirmed: {
+    ...STATUS_META.confirmed,
+    label: 'Cliente confirmou',
+  },
+  // O único estado "ao vivo" da agenda: tem alguém esperando AGORA. Usa o tom
+  // de sinal (o do ponto que pisca), que nenhum outro status ocupa.
+  arrived: {
+    label: 'Chegou',
+    tone: 'signal',
+    badge: 'border border-line text-[color:var(--color-signal-ink)]',
+    dot: 'bg-[color:var(--color-signal)]',
+    block: 'bg-surface border-line text-ink',
+    bar: 'bg-[color:var(--color-signal)]',
+  },
+};
+
+/**
+ * O rótulo do horário na tela. Com a recepção ligada, um horário confirmado
+ * pode aparecer como "Cliente confirmou" ou "Chegou"; desligada (o padrão),
+ * é o `statusMeta` de sempre.
+ */
+export function appointmentStatusMeta(appt: PresenceFields, receptionEnabled?: boolean | null): StatusMeta {
+  const stage = receptionEnabled ? presenceStage(appt) : null;
+  return stage ? PRESENCE_META[stage] : statusMeta(appt.status);
 }
