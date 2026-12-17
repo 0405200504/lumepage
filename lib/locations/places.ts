@@ -80,6 +80,22 @@ export function locationIdForDate(
 }
 
 /**
+ * O local que um atendimento marcado numa DATA recebe: o do dia; em dia sem
+ * regra (encaixe feito pelo painel), o principal. Conta de um lugar só: null.
+ * É o que o servidor grava no agendamento (lib/locations/server.ts) e o que o
+ * painel usa para mostrar o preço daquele dia antes de salvar.
+ */
+export function bookingLocationId(
+  dateStr: string,
+  rules: AvailabilityRule[],
+  extraDays: ExtraDay[],
+  locations: ProfessionalLocation[] | null | undefined,
+): string | null {
+  if (!isMultiPlace(locations)) return null;
+  return locationIdForDate(dateStr, rules, extraDays, locations) ?? activeLocations(locations)[0]?.id ?? null;
+}
+
+/**
  * O local de um agendamento: o que ficou gravado nele; se não ficou (marcado
  * antes de ela ter vários locais), o do dia. Conta de um lugar só: null.
  */

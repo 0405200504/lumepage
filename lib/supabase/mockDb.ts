@@ -2,7 +2,7 @@ import {
   Professional, Profile, Service, AvailabilityRule,
   TimeBlock, Setting, Client, Appointment, AppointmentStatus, BlockType,
   Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
-  ExtraDay, Product, ProductSale, ProfessionalLocation
+  ExtraDay, Product, ProductSale, ProfessionalLocation, ProductSupplier, StockMove
 } from '@/types/database';
 
 // Declarar tipo global para persistência em memória durante o dev server
@@ -26,6 +26,8 @@ declare global {
   var __mockExtraDays: ExtraDay[] | undefined;
   var __mockProducts: Product[] | undefined;
   var __mockProductSales: ProductSale[] | undefined;
+  var __mockStockMoves: StockMove[] | undefined;
+  var __mockSuppliers: ProductSupplier[] | undefined;
   var __mockLocations: ProfessionalLocation[] | undefined;
 }
 
@@ -486,11 +488,56 @@ export const mockDb = {
   deleteProduct: (id: string) => {
     globalThis.__mockProducts = (globalThis.__mockProducts ||= []).filter(p => p.id !== id);
     for (const s of (globalThis.__mockProductSales ||= [])) if (s.product_id === id) s.product_id = null;
+    // No banco de verdade, a história do produto vai junto (ON DELETE CASCADE).
+    globalThis.__mockStockMoves = (globalThis.__mockStockMoves ||= []).filter(m => m.product_id !== id);
     return true;
   },
-  adjustProductStock: (id: string, delta: number) => {
+  /** Devolve o quanto o saldo mudou de fato (0 = não controla estoque, ou já estava em zero). */
+  adjustProductStock: (id: string, delta: number): number => {
     const row = (globalThis.__mockProducts ||= []).find(p => p.id === id);
-    if (row && row.stock !== null && row.stock !== undefined) row.stock = Math.max(0, row.stock + delta);
+    if (!row || row.stock === null || row.stock === undefined) return 0;
+    const before = row.stock;
+    row.stock = Math.max(0, before + delta);
+    return row.stock - before;
+  },
+
+  // Estoque: movimentos e fornecedores (migração v59)
+  getStockMovesByProfessional: (profId: string): StockMove[] =>
+    (globalThis.__mockStockMoves ||= []).filter(m => m.professional_id === profId)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.created_at.localeCompare(b.created_at)),
+  createStockMove: (data: Omit<StockMove, 'id' | 'created_at'>): StockMove => {
+    const list = (globalThis.__mockStockMoves ||= []);
+    // created_at crescente mesmo dentro do mesmo milissegundo: a ordem do dia depende dele.
+    const row: StockMove = {
+      id: 'move_' + Math.random().toString(36).substr(2, 9),
+      created_at: new Date(Date.now() + list.length).toISOString(),
+      ...data,
+    };
+    list.push(row);
+    return row;
+  },
+  deleteStockMove: (id: string) => {
+    globalThis.__mockStockMoves = (globalThis.__mockStockMoves ||= []).filter(m => m.id !== id);
+    return true;
+  },
+  getSuppliersByProfessional: (profId: string): ProductSupplier[] =>
+    (globalThis.__mockSuppliers ||= []).filter(s => s.professional_id === profId).sort((a, b) => a.name.localeCompare(b.name)),
+  createSupplier: (data: Omit<ProductSupplier, 'id' | 'created_at' | 'updated_at'>): ProductSupplier => {
+    const now = new Date().toISOString();
+    const row: ProductSupplier = { id: 'sup_' + Math.random().toString(36).substr(2, 9), created_at: now, updated_at: now, ...data };
+    (globalThis.__mockSuppliers ||= []).push(row);
+    return row;
+  },
+  updateSupplier: (id: string, professionalId: string, patch: Partial<ProductSupplier>): ProductSupplier | null => {
+    const row = (globalThis.__mockSuppliers ||= []).find(s => s.id === id && s.professional_id === professionalId);
+    if (!row) return null;
+    Object.assign(row, patch, { updated_at: new Date().toISOString() });
+    return row;
+  },
+  deleteSupplier: (id: string, professionalId: string) => {
+    globalThis.__mockSuppliers = (globalThis.__mockSuppliers ||= []).filter(s => !(s.id === id && s.professional_id === professionalId));
+    for (const m of (globalThis.__mockStockMoves ||= [])) if (m.supplier_id === id) m.supplier_id = null;
+    return true;
   },
   getProductSalesByProfessional: (profId: string): ProductSale[] =>
     (globalThis.__mockProductSales ||= []).filter(s => s.professional_id === profId)
@@ -502,6 +549,8 @@ export const mockDb = {
   },
   deleteProductSale: (id: string) => {
     globalThis.__mockProductSales = (globalThis.__mockProductSales ||= []).filter(s => s.id !== id);
+    // No banco de verdade, a saída do estoque some com a venda (ON DELETE CASCADE).
+    globalThis.__mockStockMoves = (globalThis.__mockStockMoves ||= []).filter(m => m.sale_id !== id);
     return true;
   },
 

@@ -8,7 +8,8 @@ import {
   SlidersHorizontal, Lock, UtensilsCrossed, Layers, Moon,
 } from 'lucide-react';
 import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay, ProfessionalLocation, Product } from '@/types/database';
-import { isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation, placeForMessage } from '@/lib/locations/places';
+import { bookingLocationId, isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation, placeForMessage } from '@/lib/locations/places';
+import { priceAt } from '@/lib/locations/prices';
 import { getHolidayMap, Holiday } from '@/lib/holidays/brazil';
 import { statusMeta, appointmentStatusMeta, type StatusMeta } from '@/lib/appointments/status';
 import { canMarkArrival, wantsPresenceLink } from '@/lib/appointments/presence';
@@ -231,6 +232,8 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   /** {local} do lembrete: o local do atendimento com endereço (vazio numa conta de um lugar só). */
   const placeMsgOfAppt = (a: Appointment): string | undefined =>
     multiPlace ? placeForMessage(placeOfAppointment(a, availabilityRules, extraDays, locations)) : undefined;
+  /** Local em que cai um atendimento marcado numa data: é ele que decide o preço (null = um lugar só). */
+  const placeIdOn = (iso: string): string | null => bookingLocationId(iso, availabilityRules, extraDays, locations);
 
   const holidayMap = useMemo<Record<string, Holiday>>(() => {
     const y = cursor.getFullYear();
@@ -592,6 +595,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
           dayPlace={placeOfDay(selectedISO)}
           placeOfAppt={placeOfAppt}
           placeMsgOfAppt={placeMsgOfAppt}
+          placeIdOn={placeIdOn}
           onClose={() => setSelectedISO(null)}
           onAddTask={addTask}
           onToggleTask={toggleT}
@@ -1600,6 +1604,8 @@ const DayDetail: React.FC<{
   reminderTemplate?: string; services: Service[]; onClose: () => void;
   /** Local do dia e de cada agendamento (só com vários locais). */
   dayPlace?: string | null; placeOfAppt?: (a: Appointment) => string | null; placeMsgOfAppt?: (a: Appointment) => string | undefined;
+  /** Id do local de uma data: decide o preço ao remarcar (só com vários locais). */
+  placeIdOn?: (iso: string) => string | null;
   onAddTask: (iso: string, content: string, time: string) => Promise<{ success: boolean; error?: string }>;
   onToggleTask: (t: Task) => void; onRemoveTask: (t: Task) => void; onRemoveAppt: (id: string) => void;
   onEditAppt: (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => Promise<boolean>;
@@ -1610,7 +1616,7 @@ const DayDetail: React.FC<{
   metaOf: (a: Appointment) => StatusMeta;
   /** Recepção ligada: os botões de marcar. Sem isto, o painel é o de sempre. */
   reception?: DayReception;
-}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, reception }) => {
+}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, placeIdOn, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, reception }) => {
   const [y, mo, d] = iso.split('-').map(Number);
   const dateObj = new Date(y, mo - 1, d);
   const longLabel = `${WEEKDAYS_SHORT[dateObj.getDay()]}, ${d} de ${MONTHS[mo - 1]} de ${y}`;
@@ -1783,6 +1789,7 @@ const DayDetail: React.FC<{
                     <EditApptForm
                       appt={a}
                       services={services}
+                      placeIdOn={placeIdOn}
                       saving={editSaving}
                       onSave={async (patch) => {
                         setEditSaving(true);
@@ -1865,10 +1872,12 @@ const DayDetail: React.FC<{
 const EditApptForm: React.FC<{
   appt: Appointment;
   services: Service[];
+  /** Id do local de uma data (vários locais): o preço acompanha o dia escolhido. */
+  placeIdOn?: (iso: string) => string | null;
   saving: boolean;
   onSave: (patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => void;
   onCancel: () => void;
-}> = ({ appt, services, saving, onSave, onCancel }) => {
+}> = ({ appt, services, placeIdOn, saving, onSave, onCancel }) => {
   const { error: toastError } = useToast();
   const [date, setDate] = useState(appt.date);
   const [startTime, setStartTime] = useState(appt.start_time.substring(0, 5));
@@ -1898,9 +1907,12 @@ const EditApptForm: React.FC<{
     return sumDurationMinutes(selectedServices);
   }, [selectedServices]);
 
+  // Sem trocar o dia, o atendimento fica no local em que já estava; trocando,
+  // vale o local do dia novo (e o preço de lá).
+  const placeId = date === appt.date ? appt.location_id ?? null : placeIdOn?.(date) ?? null;
   const totalPriceCents = useMemo(() => {
-    return sumPriceCents(selectedServices);
-  }, [selectedServices]);
+    return sumPriceCents(selectedServices, placeId);
+  }, [selectedServices, placeId]);
 
   const computedEndTime = (st: string, durMin: number) => {
     if (!st) return appt.end_time.substring(0, 5);
@@ -2011,7 +2023,7 @@ const EditApptForm: React.FC<{
                       {s.duration_minutes}min
                     </span>
                     <span className={`num text-caption font-semibold ${isSelected ? 'text-white' : 'text-ink'}`}>
-                      {formatPriceBRL(s.price_cents)}
+                      {formatPriceBRL(priceAt(s, placeId))}
                     </span>
                   </div>
                 </button>

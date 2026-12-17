@@ -22,7 +22,7 @@ import { themeToCssVars } from '@/lib/site/theme';
 import { Reveal, REVEAL_CSS } from '../Reveal';
 import {
   SiteImage, ImageFallback, Paragraphs, Stars, initials,
-  formatPrice, formatDuration, buildNav, SECTION_ANCHOR,
+  ServicePrice, formatDuration, buildNav, SECTION_ANCHOR,
   whatsappHref, instagramHref, mapsHref, siteAddresses,
   IconWhatsApp, IconInstagram, IconMapPin, IconClock, IconPhone,
   IconMenu, IconClose, IconChevron, IconSparkle,
@@ -314,7 +314,7 @@ export default function EditorialNude({ config, services, sections, onBook, prev
                       <h3>{s.name}</h3>
                       {s.description && <p className="svc-desc">{s.description}</p>}
                       <div className="svc-meta">
-                        {content.services.showPrices && <span className="svc-price">{formatPrice(s.priceCents)}</span>}
+                        {content.services.showPrices && <span className="svc-price"><ServicePrice service={s} /></span>}
                         {content.services.showDuration && <span className="svc-dur">{formatDuration(s.durationMinutes)}</span>}
                       </div>
                       {s.imageUrl && (

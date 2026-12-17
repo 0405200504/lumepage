@@ -1,6 +1,6 @@
 import { Appointment, Transaction, FixedExpense, ProductSale, Service } from '@/types/database';
 import {
-  appointmentRevenueCents, appointmentCostCents, indexServices, ServicesById,
+  appointmentRevenueCents, appointmentCostCents, indexServices, serviceRevenueInAppointment, ServicesById,
   productSaleRevenueCents, productSaleCostCents,
 } from '@/lib/finance';
 import { paymentKey, paymentKeyLabel, type PaymentKey } from '@/lib/payment';
@@ -366,7 +366,7 @@ export function serviceStats(
     const ids = a.service_ids && a.service_ids.length ? a.service_ids : [a.service_id];
     for (const id of ids) {
       const svc = byId[id] || services.find(s => s.id === id);
-      const price = svc?.price_cents ?? 0;
+      const price = serviceRevenueInAppointment(svc, a);
       const row = map.get(id) ?? { id, name: svc?.name ?? 'Serviço excluído', count: 0, revenue: 0 };
       row.count++; row.revenue += price; totalRev += price;
       map.set(id, row);
@@ -383,7 +383,7 @@ export function serviceStats(
       for (const a of billed) {
         if (!inRange(a.date, r.start, r.end)) continue;
         const ids = a.service_ids && a.service_ids.length ? a.service_ids : [a.service_id];
-        if (ids.includes(id)) v += byId[id]?.price_cents ?? 0;
+        if (ids.includes(id)) v += serviceRevenueInAppointment(byId[id], a);
       }
       out.push(v);
     }

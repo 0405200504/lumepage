@@ -69,9 +69,10 @@ async function loadSite(rawSlug: string): Promise<Loaded | null> {
     dbService.getLocationsByProfessional(professional.id).catch(() => []),
     dbService.getAvailabilityRulesByProfessional(professional.id).catch(() => []),
   ]);
-  const services = toPublicServices(allServices);
   // Vários locais: lidos da agenda ao abrir, como os serviços.
   const places = publicPlaces(locations, rules);
+  // Preço por local: a página mostra o menor, como "a partir de".
+  const services = toPublicServices(allServices, places.map(p => p.id));
 
   return { professional, config, templateId, services, places };
 }

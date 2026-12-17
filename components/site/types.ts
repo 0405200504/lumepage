@@ -22,6 +22,8 @@ export interface PublicService {
   name: string;
   description: string | null;
   priceCents: number;
+  /** O preço muda conforme o local (quem atende em vários): `priceCents` é o menor. */
+  priceFrom?: boolean;
   durationMinutes: number;
   imageUrl: string | null;
 }

@@ -2,8 +2,8 @@
 
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Service } from '@/types/database';
-import { Plus, Pencil, Trash2, EyeOff } from 'lucide-react';
+import { ProfessionalLocation, Service } from '@/types/database';
+import { Plus, Pencil, Trash2, EyeOff, MapPin, X } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Button } from '../ui/Button';
@@ -22,11 +22,20 @@ import {
   updateServiceAction,
   deleteServiceAction,
 } from '@/app/actions/professional';
+import { activeLocations } from '@/lib/locations/places';
+import { ownPriceAt, withLocationPrice } from '@/lib/locations/prices';
+import { LocationPricesModal } from './LocationPricesModal';
 
 interface ServicesListProps {
   initialServices: Service[];
   professionalId: string;
+  /** Locais de atendimento. Com dois ou mais, cada serviço pode ter um preço próprio em cada um. */
+  locations?: ProfessionalLocation[];
 }
+
+const toMoney = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
+/** Campo de preço próprio de um local: vazio = segue o preço padrão. */
+const placeMoney = (v: string) => { const n = parseInt(v.replace(/\D/g, ''), 10) || 0; return n > 0 ? toMoney(n) : ''; };
 
 type Filtro = 'todos' | 'ativos' | 'inativos';
 
@@ -53,9 +62,25 @@ const brl = (cents: number) =>
 export const ServicesList: React.FC<ServicesListProps> = ({
   initialServices,
   professionalId,
+  locations = [],
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
+
+  // Preço por local: só existe para quem atende em dois lugares ou mais.
+  const places = useMemo(() => activeLocations(locations), [locations]);
+  const multi = places.length >= 2;
+  /** Locais em que o serviço tem preço próprio DIFERENTE do padrão (é o que vale mostrar na lista). */
+  const ownPrices = (s: Service) =>
+    multi
+      ? places
+          .map(p => ({ place: p, cents: ownPriceAt(s, p.id) }))
+          .filter((x): x is { place: ProfessionalLocation; cents: number } => x.cents !== null && x.cents !== s.price_cents)
+      : [];
+  const [tableRound, setTableRound] = useState(0);
+  const [tableOpen, setTableOpen] = useState(false);
+  /** Preço próprio de cada local na janela do serviço ('' = segue o padrão). */
+  const [placePrices, setPlacePrices] = useState<Record<string, string>>({});
 
   /* Cópia local para o toggle da linha responder na hora. O router.refresh()
      revalida no servidor logo em seguida; sem o estado local a chave só
@@ -106,6 +131,7 @@ export const ServicesList: React.FC<ServicesListProps> = ({
     setCostStr('0,00');
     setIsActive(true);
     setClientVisible(true);
+    setPlacePrices({});
     setIsEditModalOpen(true);
   };
 
@@ -118,6 +144,10 @@ export const ServicesList: React.FC<ServicesListProps> = ({
     setCostStr(((service.cost_cents ?? 0) / 100).toFixed(2).replace('.', ','));
     setIsActive(service.is_active);
     setClientVisible(service.client_visible !== false);
+    setPlacePrices(Object.fromEntries(places.map(p => {
+      const own = ownPriceAt(service, p.id);
+      return [p.id, own !== null ? toMoney(own) : ''];
+    })));
     setIsEditModalOpen(true);
   };
 
@@ -155,6 +185,13 @@ export const ServicesList: React.FC<ServicesListProps> = ({
     }
     const priceCents = parseInt(priceStr.replace(/\D/g, ''), 10) || 0;
     const costCents = parseInt(costStr.replace(/\D/g, ''), 10) || 0;
+    // Preço por local: parte do que já está salvo (um local desligado guarda o
+    // preço dele) e troca só os locais em uso. Conta de um lugar só não manda nada.
+    let locationPrices = selectedService?.location_prices ?? null;
+    for (const p of places) {
+      const typed = placePrices[p.id] ?? '';
+      locationPrices = withLocationPrice(locationPrices, p.id, typed ? parseInt(typed.replace(/\D/g, ''), 10) || 0 : null);
+    }
     const payload = {
       name: name.trim(),
       description: description || null,
@@ -163,6 +200,7 @@ export const ServicesList: React.FC<ServicesListProps> = ({
       cost_cents: costCents,
       is_active: isActive,
       client_visible: clientVisible,
+      ...(multi ? { location_prices: locationPrices } : {}),
     };
 
     setIsSubmitting(true);
@@ -175,6 +213,8 @@ export const ServicesList: React.FC<ServicesListProps> = ({
           selectedService ? 'Serviço atualizado' : 'Serviço criado',
           selectedService ? 'As alterações foram salvas.' : 'Novo procedimento adicionado.',
         );
+        // Banco sem a migração do preço por local: o serviço salvou, o preço próprio não.
+        if ('warning' in res && res.warning) error('Preço por local não foi salvo', res.warning);
         setIsEditModalOpen(false);
         router.refresh();
       } else {
@@ -223,9 +263,21 @@ export const ServicesList: React.FC<ServicesListProps> = ({
         ]}
         title="Catálogo de serviços"
         actions={
-          <Button size="md" onClick={handleOpenCreate} leadingIcon={<Plus className="h-[18px] w-[18px]" />}>
-            Novo serviço
-          </Button>
+          <>
+            {multi && services.length > 0 && (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={() => { setTableRound(n => n + 1); setTableOpen(true); }}
+                leadingIcon={<MapPin className="h-[18px] w-[18px]" />}
+              >
+                Preços por local
+              </Button>
+            )}
+            <Button size="md" onClick={handleOpenCreate} leadingIcon={<Plus className="h-[18px] w-[18px]" />}>
+              Novo serviço
+            </Button>
+          </>
         }
       />
 
@@ -282,6 +334,10 @@ export const ServicesList: React.FC<ServicesListProps> = ({
                  colunas e abre um vão de 300px entre o nome e a duração — os
                  números deixam de ler como coluna. */
               width: '100%',
+              /* `max-w-0` deixa a célula encolher abaixo do texto: é o que faz o
+                 nome e a descrição cortarem com reticências em vez de empurrar
+                 as colunas da direita (Valor, Ativo, ações) para fora da tela. */
+              className: 'max-w-0',
               sortValue: (s) => s.name,
               cell: (s) => (
                 <div className="min-w-0">
@@ -310,7 +366,17 @@ export const ServicesList: React.FC<ServicesListProps> = ({
               header: 'Valor',
               num: true,
               sortValue: (s) => s.price_cents,
-              cell: (s) => <span className="num font-semibold text-heading">{brl(s.price_cents)}</span>,
+              cell: (s) => (
+                <div>
+                  <span className="num font-semibold text-heading">{brl(s.price_cents)}</span>
+                  {/* Onde ela cobra diferente do padrão, o valor de lá aparece logo abaixo. */}
+                  {ownPrices(s).map(({ place, cents }) => (
+                    <p key={place.id} className="text-caption font-normal text-n-500">
+                      {place.name}: <span className="num">{brl(cents)}</span>
+                    </p>
+                  ))}
+                </div>
+              ),
             },
             {
               key: 'visible',
@@ -384,6 +450,11 @@ export const ServicesList: React.FC<ServicesListProps> = ({
                   </>
                 )}
               </div>
+              {ownPrices(s).length > 0 && (
+                <p className="text-caption text-n-500 mt-1">
+                  {ownPrices(s).map(({ place, cents }) => `${place.name}: ${brl(cents)}`).join(' · ')}
+                </p>
+              )}
             </>
           )}
           actions={(s) => (
@@ -456,7 +527,7 @@ export const ServicesList: React.FC<ServicesListProps> = ({
               }}
             />
             <Field
-              label="Valor (R$)"
+              label={multi ? 'Valor padrão (R$)' : 'Valor (R$)'}
               required
               inputProps={{
                 value: priceStr,
@@ -466,6 +537,48 @@ export const ServicesList: React.FC<ServicesListProps> = ({
               }}
             />
           </div>
+
+          {/* Só para quem atende em dois lugares ou mais. */}
+          {multi && (
+            <fieldset className="rounded-2xl bg-surface-2/70 p-4">
+              <legend className="sr-only">Preço em cada local</legend>
+              <p className="text-body-sm font-semibold text-heading" aria-hidden>Preço em cada local</p>
+              <p className="text-caption text-n-500 mt-0.5">
+                O valor padrão vale em todos os locais. Se em algum você cobra diferente, escreva o preço de lá.
+              </p>
+              <div className="mt-3 space-y-2.5">
+                {places.map(p => {
+                  const typed = placePrices[p.id] ?? '';
+                  return (
+                    <div key={p.id} className="flex items-center gap-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-body-sm text-ink truncate">{p.name}</p>
+                        <p className="text-caption text-n-500">{typed ? 'Preço próprio' : 'Segue o padrão'}</p>
+                      </div>
+                      <input
+                        aria-label={`Preço em ${p.name} (R$)`}
+                        className="field-input num font-semibold w-28 text-right"
+                        inputMode="numeric"
+                        placeholder={priceStr}
+                        value={typed}
+                        onChange={(e) => setPlacePrices(prev => ({ ...prev, [p.id]: placeMoney(e.target.value) }))}
+                      />
+                      {typed ? (
+                        <Button
+                          type="button"
+                          variant="ghost" size="sm" iconOnly
+                          aria-label={`Voltar ${p.name} ao preço padrão`}
+                          onClick={() => setPlacePrices(prev => ({ ...prev, [p.id]: '' }))}
+                        >
+                          <X className="h-4 w-4" />
+                        </Button>
+                      ) : <span className="w-11 sm:w-9 shrink-0" aria-hidden />}
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
 
           <Field
             label="Custo de insumos (R$)"
@@ -518,6 +631,16 @@ export const ServicesList: React.FC<ServicesListProps> = ({
           </div>
         </form>
       </Modal>
+
+      {tableOpen && (
+        <LocationPricesModal
+          key={`precos-${tableRound}`}
+          onClose={() => setTableOpen(false)}
+          professionalId={professionalId}
+          services={services}
+          places={places}
+        />
+      )}
 
       <ConfirmDialog
         isOpen={isDeleteOpen}

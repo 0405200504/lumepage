@@ -112,6 +112,8 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
 
   // Recepção (opcional): confirmação do cliente e aviso de chegada
   const [receptionEnabled, setReceptionEnabled] = useState(settings?.reception_enabled ?? false);
+  // Dentro da recepção: o lembrete automático da véspera leva um botão de confirmar.
+  const [receptionButton, setReceptionButton] = useState(settings?.reception_button ?? false);
 
   // Mantém os valores atuais do BD para não sobrescrever ao salvar as outras abas
   const whatsappConfirmation = settings?.whatsapp_confirmation_message ||
@@ -160,6 +162,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         deposit_instructions: depositInstructions,
         booking_font: bookingFont,
         reception_enabled: receptionEnabled,
+        reception_button: receptionButton,
       });
 
       if (pRes.success && sRes.success) {
@@ -589,6 +592,27 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
                   <li>Na Agenda e em Agendamentos aparece o botão &quot;Chegou&quot;. Ao marcar, o seu celular recebe o aviso de que o cliente está esperando.</li>
                   <li>O aviso chega nos aparelhos com as notificações do Lume ativadas.</li>
                 </ul>
+              )}
+
+              {receptionEnabled && (
+                <div className="ml-7 flex items-start gap-2.5 rounded-xl bg-surface-2/70 p-3.5">
+                  <input
+                    type="checkbox"
+                    id="receptionButton"
+                    checked={receptionButton}
+                    onChange={(e) => setReceptionButton(e.target.checked)}
+                    className="h-4.5 w-4.5 mt-0.5 rounded-sm border-n-200 text-wine-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 cursor-pointer"
+                  />
+                  <label htmlFor="receptionButton" className="cursor-pointer">
+                    <span className="text-caption font-bold text-n-700 block">Mandar um botão de confirmar no WhatsApp</span>
+                    <span className="text-caption text-n-600 block">
+                      No lembrete automático de 1 dia antes, o cliente toca em &quot;Confirmar presença&quot; na própria conversa e o horário já aparece como &quot;Cliente confirmou&quot;, sem abrir página nenhuma.
+                    </span>
+                    <span className="text-caption text-n-500 block mt-1">
+                      O link continua na mensagem, para o celular em que o botão não aparecer. Vale para o lembrete automático, com o WhatsApp conectado; o botão &quot;Enviar lembrete&quot; continua levando o link.
+                    </span>
+                  </label>
+                </div>
               )}
             </div>
           </div>

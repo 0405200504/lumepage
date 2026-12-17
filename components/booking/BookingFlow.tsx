@@ -5,7 +5,8 @@ import { Professional, Service, Setting } from '@/types/database';
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, MapPin, MessageCircle, X } from 'lucide-react';
 import { getSlotsForServicesAction, createAppointmentAction, getDaysAvailabilityAction } from '@/app/actions/booking';
 import { addToWaitlistAction } from '@/app/actions/waitlist';
-import { sumDurationMinutes, sumPriceCents, formatServiceNames } from '@/lib/appointments/services';
+import { sumDurationMinutes, formatServiceNames } from '@/lib/appointments/services';
+import { priceAt, priceSpread, sumPriceAt, totalSpread } from '@/lib/locations/prices';
 import { bookingColorVars } from '@/lib/booking/color';
 import { bookingFontVars, getBookingFont } from '@/lib/booking/fonts';
 import { useToast } from '../ui/Toast';
@@ -93,7 +94,6 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   );
   const selectedService = selectedServices[0] || null; // serviço primário (compatibilidade de exibição)
   const servicesLabel = formatServiceNames(selectedServices);
-  const totalCents = sumPriceCents(selectedServices);
   const totalDuration = sumDurationMinutes(selectedServices);
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedTime, setSelectedTime] = useState<string>('');
@@ -179,6 +179,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
   const multiPlace = places.length >= 2;
   const [placeId, setPlaceId] = useState('');
   const selectedPlace = multiPlace ? places.find(p => p.id === placeId) ?? null : null;
+
+  // Preço por local: quem atende em vários lugares pode cobrar diferente em
+  // cada um. Com o local escolhido, vale o preço de lá; antes disso, o menor
+  // entre os locais, dito como "a partir de". Conta de um lugar só: o preço de sempre.
+  const placeIds = useMemo(() => (multiPlace ? places.map(p => p.id) : []), [multiPlace, places]);
+  const priceOf = (s: Service) => (selectedPlace ? priceAt(s, selectedPlace.id) : priceSpread(s, placeIds).min);
+  const priceVaries = (s: Service) => !selectedPlace && priceSpread(s, placeIds).varies;
+  const totalRange = totalSpread(selectedServices, placeIds);
+  const totalCents = selectedPlace ? sumPriceAt(selectedServices, selectedPlace.id) : totalRange.min;
+  /** O total ainda depende do local que ela vai escolher. */
+  const totalFrom = !selectedPlace && totalRange.varies;
+  /** Algum serviço da lista custa diferente conforme o local (para o aviso da etapa 1). */
+  const listVaries = useMemo(() => services.some(s => priceSpread(s, placeIds).varies), [services, placeIds]);
+  const totalLabel = `${totalFrom ? 'a partir de ' : ''}${formatPrice(totalCents)}`;
 
   // Disparar evento de abertura do fluxo
   useEffect(() => {
@@ -488,7 +502,10 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
       )}
       <div>
         <dt className="text-caption opacity-70">{showPrice ? 'Total' : 'Duração'}</dt>
-        <dd className="bk-title bk-total mt-1.5">{showPrice ? formatPrice(totalCents) : formatDuration(totalDuration)}</dd>
+        <dd className="bk-title bk-total mt-1.5">
+          {showPrice && totalFrom && <span className="block text-caption font-normal opacity-70">a partir de</span>}
+          {showPrice ? formatPrice(totalCents) : formatDuration(totalDuration)}
+        </dd>
         {showPrice && <dd className="mt-1.5 text-caption opacity-70">{formatDuration(totalDuration)} de atendimento</dd>}
       </div>
     </dl>
@@ -605,6 +622,14 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
           {/* ETAPA 1: serviços */}
           {step === 1 && (
             services.length > 0 ? (
+              <>
+              {showPrice && listVaries && (
+                <p className="mb-3 text-caption text-muted">
+                  {selectedPlace
+                    ? `Valores para ${selectedPlace.name}.`
+                    : 'O valor muda conforme o local do atendimento. Você escolhe onde no próximo passo.'}
+                </p>
+              )}
               <ul className="space-y-2.5">
                 {services.map((service) => {
                   const sel = selectedServices.some(s => s.id === service.id);
@@ -640,7 +665,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                           )}
                           <span className="mt-2.5 flex items-baseline justify-between gap-3">
                             <span className="text-caption text-faint tabular-nums">{formatDuration(service.duration_minutes)}</span>
-                            {showPrice && <span className="bk-title bk-price text-heading">{formatPrice(service.price_cents)}</span>}
+                            {showPrice && (
+                              <span className="flex items-baseline gap-1.5">
+                                {priceVaries(service) && <span className="text-caption text-faint">a partir de</span>}
+                                <span className="bk-title bk-price text-heading">{formatPrice(priceOf(service))}</span>
+                              </span>
+                            )}
                           </span>
                         </span>
                       </button>
@@ -648,6 +678,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                   );
                 })}
               </ul>
+              </>
             ) : (
               <div className="well px-5 py-10 text-center">
                 <p className="text-body-sm font-semibold text-heading">Nenhum serviço disponível agora</p>
@@ -681,11 +712,15 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                           <span className={`mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full ${on ? 'bg-accent text-on-accent' : 'bg-surface text-muted'}`}>
                             <MapPin className="h-4 w-4" strokeWidth={1.75} aria-hidden />
                           </span>
-                          <span className="min-w-0">
+                          <span className="min-w-0 flex-1">
                             <span className="block text-body-sm font-semibold text-heading">{p.name}</span>
                             {p.line && <span className="mt-0.5 block text-caption text-muted">{p.line}</span>}
                             {p.daysLabel && <span className="mt-1 block text-caption text-faint first-letter:uppercase">{p.daysLabel}</span>}
                           </span>
+                          {/* O total muda conforme o local: cada um mostra o seu. */}
+                          {showPrice && totalRange.varies && (
+                            <span className="bk-title bk-price shrink-0 text-heading tabular-nums">{formatPrice(sumPriceAt(selectedServices, p.id))}</span>
+                          )}
                         </button>
                       );
                     })}
@@ -908,7 +943,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                 {showPrice && (
                   <div className="flex items-baseline justify-between gap-6 py-4">
                     <dt className="text-body-sm text-muted">Total</dt>
-                    <dd className="bk-title bk-step text-heading tabular-nums">{formatPrice(totalCents)}</dd>
+                    <dd className="bk-title bk-step text-heading tabular-nums">{totalLabel}</dd>
                   </div>
                 )}
               </dl>
@@ -998,7 +1033,12 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                     <p className="truncate text-caption text-muted tabular-nums">
                       {selectedServices.length} {selectedServices.length === 1 ? 'serviço' : 'serviços'} · {formatDuration(totalDuration)}
                     </p>
-                    {showPrice && <p className="bk-title bk-price text-heading">{formatPrice(totalCents)}</p>}
+                    {showPrice && (
+                      <p className="bk-title bk-price text-heading">
+                        {totalFrom && <span className="font-sans text-caption font-normal text-muted">a partir de </span>}
+                        {formatPrice(totalCents)}
+                      </p>
+                    )}
                   </>
                 ) : (
                   <p className="text-body-sm text-muted">Toque nos serviços que você quer.</p>
@@ -1018,7 +1058,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({
                 <>
                   <p className="truncate text-caption text-muted first-letter:uppercase">{dateLong(selectedDate)}, às {hhmm(selectedTime)}</p>
                   <p className="truncate text-body-sm font-semibold text-heading">
-                    {showPrice ? formatPrice(totalCents) : servicesLabel}
+                    {showPrice ? totalLabel : servicesLabel}
                   </p>
                 </>
               )}

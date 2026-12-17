@@ -44,6 +44,9 @@ export function PillGroup<T extends string>({
         return (
           <button
             key={it.key}
+            // Sem isto, dentro de um formulário o botão vira "enviar": trocar de
+            // opção salvaria o formulário.
+            type="button"
             role="tab"
             aria-selected={active}
             onClick={() => onChange(it.key)}

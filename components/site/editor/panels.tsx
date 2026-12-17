@@ -18,7 +18,7 @@ import { SITE_SECTION_LABEL, SITE_REQUIRED_SECTIONS } from '@/types/site';
 import type { PublicService } from '../types';
 import { LIMITS } from '@/lib/site/config';
 import { getTemplateMeta } from '@/lib/site/templates';
-import { formatPrice, formatDuration } from '../shared';
+import { ServicePrice, formatDuration } from '../shared';
 import {
   FieldGroup, Row, TextField, TextArea, ColorField, Toggle, ImageField,
   Repeater, newItemId,
@@ -377,7 +377,7 @@ export function ServicesPanel({ config, set, services }: PanelProps & { services
                   <span className="text-[11px] text-n-400 flex items-center gap-1">
                     <Clock className="h-3 w-3" />{formatDuration(sv.durationMinutes)}
                   </span>
-                  <span className="text-[12px] font-bold text-n-800">{formatPrice(sv.priceCents)}</span>
+                  <span className="text-[12px] font-bold text-n-800"><ServicePrice service={sv} /></span>
                 </span>
               </li>
             ))}

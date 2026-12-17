@@ -1,6 +1,6 @@
 import 'server-only';
 import { dbService } from '@/lib/supabase/db';
-import { isMultiPlace, locationIdForDate } from './places';
+import { bookingLocationId, isMultiPlace } from './places';
 
 /**
  * Local do dia, lido do banco: o que se grava no agendamento ao marcar ou
@@ -14,5 +14,9 @@ export async function locationIdForBooking(professionalId: string, date: string)
     dbService.getAvailabilityRulesByProfessional(professionalId),
     dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
   ]);
-  return locationIdForDate(date, rules, extraDays, locations);
+  // Dia em que ela não atende por regra (encaixe marcado pelo painel): é do
+  // local principal, a mesma regra que as telas já usam para mostrar o local.
+  // Gravar o id (em vez de NULL) deixa o preço do atendimento igual ao do
+  // local que aparece nele.
+  return bookingLocationId(date, rules, extraDays, locations);
 }

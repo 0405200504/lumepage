@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { dbService } from '@/lib/supabase/db';
-import { sendWhatsAppText } from '@/lib/uazapi';
+import { sendWhatsAppMenu, sendWhatsAppText } from '@/lib/uazapi';
 import { fillTemplate, formatDateBR, formatPriceBRL } from '@/lib/whatsapp';
 import { runWhatsAppHealthCheck } from '@/lib/whatsapp/health';
 import { resolveAppointmentServices, formatServiceNames, sumPriceCents } from '@/lib/appointments/services';
@@ -9,8 +9,7 @@ import { safeEqual } from '@/lib/auth/safe-equal';
 import { rodarRobo } from '@/lib/meta/robo';
 import { claimCronRun, getCronToken, REMINDERS_JOB } from '@/lib/cron/scheduler';
 import { isMultiPlace, placeForMessage, placeOfAppointment } from '@/lib/locations/places';
-import { wantsPresenceLink, withPresenceLink } from '@/lib/appointments/presence';
-import { presenceUrl } from '@/lib/appointments/presence-token';
+import { sendPresenceReminder } from '@/lib/appointments/presence-button';
 
 export const maxDuration = 60;
 
@@ -107,6 +106,12 @@ export async function GET(req: NextRequest) {
       const apptServices = (appt: typeof appointments[number]) =>
         resolveAppointmentServices(appt, allServices);
 
+      // {preco}: a soma dos serviços no preço do LOCAL do atendimento. Quem não
+      // tem preço por local continua recebendo exatamente o valor de sempre.
+      const apptPrice = (appt: typeof appointments[number]) =>
+        sumPriceCents(apptServices(appt), appt.location_id)
+        || (appt.service ? sumPriceCents([appt.service], appt.location_id) : undefined);
+
       // Só dispara automações para agendamentos CONFIRMADOS pela profissional.
       // Pendentes, finalizados (completed), no_show ou cancelados NÃO recebem lembretes.
       const activeAppts = appointments.filter(a => a.status === 'confirmed');
@@ -128,7 +133,7 @@ export async function GET(req: NextRequest) {
             data: formatDateBR(appt.date),
             horario: appt.start_time.substring(0, 5),
             profissional: professional?.name || '',
-            preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
+            preco: formatPriceBRL(apptPrice(appt)),
             forma_pagamento: appt.payment_method || '',
             local: apptPlace(appt),
           }, settings.custom_variables);
@@ -156,10 +161,14 @@ export async function GET(req: NextRequest) {
             return true;
           });
           // Recepção ligada (opcional, em Configurações): o lembrete da véspera leva
-          // o link para o cliente confirmar a presença. A chave só é lida quando há
-          // lembrete para mandar; sem ela (ou sem a coluna da v58), sai como sempre.
-          const receptionOn = eligible.length > 0
-            && !!(await dbService.getSettingsByProfessional(settings.professional_id).catch(() => null))?.reception_enabled;
+          // o link para o cliente confirmar a presença e, se ela escolheu, também um
+          // botão na conversa. As chaves só são lidas quando há lembrete para mandar;
+          // sem elas (ou sem as colunas da v58/v61), sai como sempre.
+          const reception = eligible.length > 0
+            ? await dbService.getSettingsByProfessional(settings.professional_id).catch(() => null)
+            : null;
+          const receptionOn = !!reception?.reception_enabled;
+          const buttonOn = receptionOn && !!reception?.reception_button;
           for (const appt of eligible) {
             const text = fillTemplate(settings.automation_day_before_message, {
               nome: appt.client_name.split(' ')[0],
@@ -167,18 +176,21 @@ export async function GET(req: NextRequest) {
               data: formatDateBR(appt.date),
               horario: appt.start_time.substring(0, 5),
               profissional: professional?.name || '',
-              preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
+              preco: formatPriceBRL(apptPrice(appt)),
               forma_pagamento: appt.payment_method || '',
             local: apptPlace(appt),
             }, settings.custom_variables);
-            const msg = receptionOn && wantsPresenceLink(appt, todayISO)
-              ? withPresenceLink(text, presenceUrl(appt.id))
-              : text;
-            const ok = await sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, msg);
-            if (ok) {
+            // Sem recepção, sai o texto dela, sem tirar nem pôr. Com botão, se o
+            // botão não sair, o lembrete vai na hora como texto com link.
+            const out = await sendPresenceReminder({
+              text, appointment: appt, todayISO, receptionOn, buttonOn,
+              sendText: (m) => sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, m),
+              sendMenu: (m, choices) => sendWhatsAppMenu(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, { text: m, choices }),
+            });
+            if (out.ok) {
               await dbService.markReminderSent(appt.id, 'day_before');
               dbService.setBotCooldown(settings.professional_id, appt.client_whatsapp, 3).catch(() => {});
-              dbService.appendAutomatedMessage(settings.professional_id, appt.client_whatsapp, msg).catch(() => {});
+              dbService.appendAutomatedMessage(settings.professional_id, appt.client_whatsapp, out.message).catch(() => {});
               sent++;
             }
           }
@@ -205,7 +217,7 @@ export async function GET(req: NextRequest) {
               data: formatDateBR(appt.date),
               horario: appt.start_time.substring(0, 5),
               profissional: professional?.name || '',
-              preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
+              preco: formatPriceBRL(apptPrice(appt)),
               forma_pagamento: appt.payment_method || '',
             local: apptPlace(appt),
             }, settings.custom_variables);
@@ -239,7 +251,7 @@ export async function GET(req: NextRequest) {
               data: formatDateBR(appt.date),
               horario: appt.start_time.substring(0, 5),
               profissional: professional?.name || '',
-              preco: formatPriceBRL(sumPriceCents(apptServices(appt)) || appt.service?.price_cents),
+              preco: formatPriceBRL(apptPrice(appt)),
               forma_pagamento: appt.payment_method || '',
             local: apptPlace(appt),
             }, settings.custom_variables);

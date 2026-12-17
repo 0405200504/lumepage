@@ -70,6 +70,10 @@ export interface Service {
   /** Aparece no agendamento público da cliente (site) e na lista que o bot oferece.
    *  false = serviço só para uso interno da profissional (não aparece para a cliente). */
   client_visible: boolean;
+  /** Preço próprio por local, em centavos: { "<id do local>": 12000 }. Sem a
+   *  chave do local (ou null), vale `price_cents`. Requer migração v60; a regra
+   *  mora em lib/locations/prices.ts. */
+  location_prices?: Record<string, number> | null;
   created_at: string;
   updated_at: string;
 }
@@ -86,8 +90,56 @@ export interface Product {
   /** Unidades em estoque. null = não controla estoque. */
   stock: number | null;
   is_active: boolean;
+  /** 'sale' = para vender; 'supply' = material de uso no atendimento, fora da venda (migração v59). */
+  usage?: ProductUsage;
+  /** A partir de quantas unidades o painel avisa que está acabando (migração v59). Padrão 2. */
+  min_stock?: number;
+  /** Material: serviços em que ele é usado; null = todos (migração v59). */
+  service_ids?: string[] | null;
   created_at: string;
   updated_at: string;
+}
+
+export type ProductUsage = 'sale' | 'supply';
+
+/** De quem ela compra os produtos (migração v59). */
+export interface ProductSupplier {
+  id: string;
+  professional_id: string;
+  name: string;
+  whatsapp: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * O que mexe no estoque (migração v59):
+ * initial = já existia; purchase = compra; sale = venda; use = usou no
+ * atendimento; loss = perda, quebra ou vencido; adjust = conferência.
+ */
+export type StockMoveKind = 'initial' | 'purchase' | 'sale' | 'use' | 'loss' | 'adjust';
+
+/** Uma entrada ou saída do estoque de um produto (migração v59). */
+export interface StockMove {
+  id: string;
+  professional_id: string;
+  product_id: string;
+  kind: StockMoveKind;
+  /** Com sinal: positivo entra, negativo sai. */
+  quantity: number;
+  /** Quanto custou cada unidade (compras). */
+  unit_cost_cents: number | null;
+  supplier_id: string | null;
+  /** Nome do fornecedor no momento da compra. */
+  supplier_name: string | null;
+  /** Venda que gerou esta saída: desfeita a venda, a saída some junto. */
+  sale_id?: string | null;
+  /** Compra lançada também em Contas: a saída de lá. */
+  transaction_id?: string | null;
+  date: string; // "YYYY-MM-DD"
+  notes: string | null;
+  created_at: string;
 }
 
 /**
@@ -203,6 +255,8 @@ export interface Setting {
   payment_fees?: { pix?: number; debito?: number; credito?: number; parcelado?: number } | null;
   /** Recepção: confirmação do cliente e aviso de chegada (migração v58). Desligada por padrão. */
   reception_enabled?: boolean;
+  /** Recepção: o lembrete automático da véspera leva um botão "Confirmar presença" (migração v61). Desligado por padrão. */
+  reception_button?: boolean;
   created_at: string;
   updated_at: string;
 }

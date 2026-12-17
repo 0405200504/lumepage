@@ -21,6 +21,7 @@ import { validateSlug } from '@/lib/site/slug';
 import { normalizeBookingFont } from '@/lib/booking/fonts';
 import { locationIdForBooking } from '@/lib/locations/server';
 import { paymentKey } from '@/lib/payment';
+import { ownLocationPrices, LOCATION_PRICES_MIGRATION_HINT } from '@/lib/locations/price-ops';
 
 /**
  * Valida se a sessão atual é do profissional dono da informação ou do Super Admin.
@@ -99,6 +100,7 @@ export async function updateSettingsAction(professionalId: string, data: Partial
     const clean = 'booking_font' in data ? { ...data, booking_font: normalizeBookingFont(data.booking_font) } : data;
     // A chave da recepção só aceita ligado/desligado.
     if ('reception_enabled' in clean) clean.reception_enabled = clean.reception_enabled === true;
+    if ('reception_button' in clean) clean.reception_button = clean.reception_button === true;
 
     const result = await dbService.upsertSettings({
       ...clean,
@@ -157,11 +159,20 @@ export async function createServiceAction(professionalId: string, data: Omit<Ser
       return { success: false, error: 'Não autorizado.' };
     }
 
+    // Preço por local: só entra na gravação quando a tela mandou (quem atende em
+    // vários lugares), e só com locais DELA.
+    const withPrices = 'location_prices' in data
+      ? { ...data, location_prices: await ownLocationPrices(professionalId, data.location_prices) }
+      : data;
+
     // IMPORTANTE: não passar id manual — services.id é UUID e o banco gera sozinho
     const newService = await dbService.createService({
-      ...data,
+      ...withPrices,
       professional_id: professionalId
     });
+    if (withPrices.location_prices && !newService.location_prices) {
+      return { success: true, service: newService, warning: LOCATION_PRICES_MIGRATION_HINT };
+    }
 
     return { success: true, service: newService };
   } catch (e: any) {
@@ -176,11 +187,18 @@ export async function updateServiceAction(professionalId: string, serviceId: str
       return { success: false, error: 'Não autorizado.' };
     }
 
+    const withPrices = 'location_prices' in data
+      ? { ...data, location_prices: await ownLocationPrices(professionalId, data.location_prices) }
+      : data;
+
     const updated = await dbService.upsertService({
-      ...data,
+      ...withPrices,
       id: serviceId,
       professional_id: professionalId
     });
+    if (withPrices.location_prices && !updated.location_prices) {
+      return { success: true, service: updated, warning: LOCATION_PRICES_MIGRATION_HINT };
+    }
 
     return { success: true, service: updated };
   } catch (e: any) {
@@ -249,8 +267,13 @@ export async function updateAppointmentAction(
     if (isDemo(professionalId)) return { success: true };
     if (!await authorizeAction(professionalId)) return { success: false, error: 'Não autorizado.' };
 
-    // Remarcou para outro dia: o local passa a ser o do dia novo.
-    const newLocation = patch.date ? await locationIdForBooking(professionalId, patch.date) : undefined;
+    // Remarcou para outro dia: o local passa a ser o do dia novo. No mesmo dia,
+    // o local fica como estava (e, com ele, o preço de quem cobra por local).
+    let newLocation: string | null | undefined;
+    if (patch.date) {
+      const current = await dbService.getAppointmentById(appointmentId).catch(() => null);
+      if (!current || current.date !== patch.date) newLocation = await locationIdForBooking(professionalId, patch.date);
+    }
 
     const result = await dbService.updateAppointment(appointmentId, {
       ...(patch.date && { date: patch.date }),

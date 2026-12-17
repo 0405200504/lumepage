@@ -4,8 +4,9 @@ import { revalidatePath } from 'next/cache';
 import { dbService } from '@/lib/supabase/db';
 import { authorizeProfessional } from '@/lib/auth/authorize-professional';
 import { isDemo } from '@/lib/demo';
-import { buildSaleRows, recordSales, saleRowsTotalCents, validSaleItems, type SaleItemInput } from '@/lib/products/comanda';
-import type { Product } from '@/types/database';
+import { buildSaleRows, recordSales, saleRowsTotalCents, undoSales, validSaleItems, type SaleItemInput } from '@/lib/products/comanda';
+import { noteStockEdit } from '@/lib/products/stock-ops';
+import type { Product, ProductUsage } from '@/types/database';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -34,6 +35,23 @@ export interface ProductInput {
   /** null = não controla estoque. */
   stock?: number | null;
   isActive?: boolean;
+  /** 'supply' = material de uso no atendimento: fica fora da venda. */
+  usage?: ProductUsage;
+  /** A partir de quantas unidades o painel avisa que está acabando. */
+  minStock?: number;
+  /** Material: serviços em que ele é usado (vazio = todos). */
+  serviceIds?: string[] | null;
+}
+
+const usageOf = (v: unknown): ProductUsage => (v === 'supply' ? 'supply' : 'sale');
+const minStockOf = (v: unknown) => Math.min(999, Math.max(0, Math.floor(Number(v) || 0)));
+
+/** Só serviços DELA: id de outra conta é descartado. Nenhum = todos (null). */
+async function ownServiceIds(professionalId: string, ids: string[] | null | undefined): Promise<string[] | null> {
+  if (!ids || !ids.length) return null;
+  const own = new Set((await dbService.getServicesByProfessional(professionalId)).map(s => s.id));
+  const kept = [...new Set(ids)].filter(id => own.has(id));
+  return kept.length ? kept : null;
 }
 
 // ===================== CATÁLOGO =====================
@@ -44,15 +62,22 @@ export async function createProductAction(professionalId: string, input: Product
     const name = (input.name || '').trim();
     if (!name) return { success: false as const, error: 'Dê um nome para o produto.' };
 
+    const usage = usageOf(input.usage);
     const product = await dbService.createProduct({
       professional_id: professionalId,
       name,
       description: null,
-      price_cents: cents(input.priceCents),
+      // Material de uso não tem preço de venda.
+      price_cents: usage === 'supply' ? 0 : cents(input.priceCents),
       cost_cents: cents(input.costCents),
       stock: stockOf(input.stock),
       is_active: input.isActive !== false,
+      usage,
+      min_stock: input.minStock === undefined ? 2 : minStockOf(input.minStock),
+      service_ids: usage === 'supply' ? await ownServiceIds(professionalId, input.serviceIds) : null,
     });
+    // O estoque com que o produto nasce abre a história dele.
+    await noteStockEdit(professionalId, product.id, null, product.stock, todayInSaoPaulo(), product.cost_cents);
     revalidatePath('/dashboard/products');
     return { success: true as const, product };
   } catch (e: unknown) {
@@ -65,7 +90,7 @@ export async function updateProductAction(professionalId: string, productId: str
     if (isDemo(professionalId)) return { success: true as const };
     if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
 
-    const patch: Partial<Pick<Product, 'name' | 'price_cents' | 'cost_cents' | 'stock' | 'is_active'>> = {};
+    const patch: Partial<Pick<Product, 'name' | 'price_cents' | 'cost_cents' | 'stock' | 'is_active' | 'usage' | 'min_stock' | 'service_ids'>> = {};
     if (input.name !== undefined) {
       const name = input.name.trim();
       if (!name) return { success: false as const, error: 'Dê um nome para o produto.' };
@@ -75,9 +100,21 @@ export async function updateProductAction(professionalId: string, productId: str
     if (input.costCents !== undefined) patch.cost_cents = cents(input.costCents);
     if (input.stock !== undefined) patch.stock = stockOf(input.stock);
     if (input.isActive !== undefined) patch.is_active = input.isActive;
+    if (input.usage !== undefined) {
+      patch.usage = usageOf(input.usage);
+      if (patch.usage === 'supply') patch.price_cents = 0;
+    }
+    if (input.minStock !== undefined) patch.min_stock = minStockOf(input.minStock);
+    if (input.serviceIds !== undefined) patch.service_ids = await ownServiceIds(professionalId, input.serviceIds);
+
+    // O saldo de antes, para a diferença digitada aqui ficar na história do estoque.
+    const before = patch.stock !== undefined
+      ? (await dbService.getProductsByProfessional(professionalId)).find(p => p.id === productId)
+      : undefined;
 
     const product = await dbService.updateProduct(productId, professionalId, patch);
     if (!product) return { success: false as const, error: 'Produto não encontrado.' };
+    if (before) await noteStockEdit(professionalId, productId, before.stock, product.stock, todayInSaoPaulo(), product.cost_cents);
     revalidatePath('/dashboard/products');
     return { success: true as const, product };
   } catch (e: unknown) {
@@ -164,8 +201,7 @@ export async function deleteProductSaleAction(professionalId: string, saleId: st
     if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
     const sale = await dbService.getProductSaleById(saleId, professionalId);
     if (!sale) return { success: false as const, error: 'Venda não encontrada.' };
-    await dbService.deleteProductSale(saleId, professionalId);
-    if (sale.product_id) await dbService.adjustProductStock(sale.product_id, professionalId, sale.quantity).catch(() => {});
+    await undoSales(professionalId, [sale]);
     revalidateMoney();
     return { success: true as const };
   } catch (e: unknown) {

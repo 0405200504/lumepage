@@ -3,11 +3,12 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, Pencil, Trash2, ShoppingBag, Package } from 'lucide-react';
-import type { Client, Product, ProductSale } from '@/types/database';
+import type { Appointment, Client, Product, ProductSale, ProductSupplier, ProductUsage, Service, StockMove } from '@/types/database';
 import {
   createProductAction, updateProductAction, deleteProductAction, deleteProductSaleAction,
 } from '@/app/actions/products';
 import { productSaleRevenueCents, productSaleCostCents } from '@/lib/finance';
+import { DEFAULT_MIN_STOCK, isSellable, isSupply, minStockOf, stockState } from '@/lib/products/stock';
 import { brl, formatDateBR } from '@/lib/format';
 import { useToast } from '../ui/Toast';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -22,17 +23,26 @@ import { EmptyState } from '../ui/EmptyState';
 import { Segmented } from '../ui/Segmented';
 import { SearchField } from '../ui/SearchField';
 import { ProductSaleModal } from './ProductSaleModal';
+import { StockPanel } from './StockPanel';
 
 interface ProductsPanelProps {
   professionalId: string;
   initialProducts: Product[];
   sales: ProductSale[];
   clients: Client[];
+  /** Estoque completo (migração v59): entradas e saídas, e de quem ela compra. */
+  moves?: StockMove[];
+  suppliers?: ProductSupplier[];
+  /** Para o material de uso: em quais serviços entra e quantos atendimentos rendeu. */
+  services?: Service[];
+  appointments?: Appointment[];
   /** Abre já na janela de venda (atalho "Vender produto" da Agenda). */
   openSale?: boolean;
+  /** Aba em que a tela abre (?aba=estoque). */
+  initialTab?: Aba;
 }
 
-type Aba = 'catalogo' | 'vendas';
+export type Aba = 'catalogo' | 'vendas' | 'estoque';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const todayISO = () => {
@@ -45,10 +55,12 @@ const moneyInput = (set: (s: string) => void) => (e: React.ChangeEvent<HTMLInput
   set(toMoney(fromMoney(e.target.value)));
 
 /** Estoque em palavras: o número, "Acabou" ou nada (quando ela não controla). */
-const StockLabel: React.FC<{ stock: number | null }> = ({ stock }) => {
-  if (stock === null) return <span className="text-n-400">—</span>;
-  if (stock <= 0) return <StatusLabel tone="danger">Acabou</StatusLabel>;
-  if (stock <= 2) return <StatusLabel tone="warning">{stock} {stock === 1 ? 'unidade' : 'unidades'}</StatusLabel>;
+const StockLabel: React.FC<{ product: Product }> = ({ product }) => {
+  const state = stockState(product);
+  const stock = product.stock ?? 0;
+  if (state === 'untracked') return <span className="text-n-400">—</span>;
+  if (state === 'out') return <StatusLabel tone="danger">Acabou</StatusLabel>;
+  if (state === 'low') return <StatusLabel tone="warning">{stock} {stock === 1 ? 'unidade' : 'unidades'}</StatusLabel>;
   return <span className="num text-ink">{stock}</span>;
 };
 
@@ -63,7 +75,8 @@ const StockLabel: React.FC<{ stock: number | null }> = ({ stock }) => {
  * se faz uma vez, vender se faz todo dia.
  */
 export const ProductsPanel: React.FC<ProductsPanelProps> = ({
-  professionalId, initialProducts, sales, clients, openSale,
+  professionalId, initialProducts, sales, clients, openSale, initialTab,
+  moves = [], suppliers = [], services = [], appointments = [],
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -77,7 +90,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     setProducts(initialProducts);
   }
 
-  const [aba, setAba] = useState<Aba>('catalogo');
+  const [aba, setAba] = useState<Aba>(initialTab ?? 'catalogo');
   const [busca, setBusca] = useState('');
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
@@ -90,6 +103,9 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
   const [tracksStock, setTracksStock] = useState(false);
   const [stockStr, setStockStr] = useState('');
   const [isActive, setIsActive] = useState(true);
+  const [usage, setUsage] = useState<ProductUsage>('sale');
+  const [minStockStr, setMinStockStr] = useState(String(DEFAULT_MIN_STOCK));
+  const [usedIn, setUsedIn] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   const [toDelete, setToDelete] = useState<Product | null>(null);
@@ -97,7 +113,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
 
   // Janela de venda. Com `openSale` (atalho da Agenda) ela já nasce aberta.
   // `saleRound` muda a cada abertura: a janela é remontada e começa limpa.
-  const [saleOpen, setSaleOpen] = useState(() => !!openSale && initialProducts.some(p => p.is_active));
+  const [saleOpen, setSaleOpen] = useState(() => !!openSale && initialProducts.some(isSellable));
   const [saleProductId, setSaleProductId] = useState<string | null>(null);
   const [saleRound, setSaleRound] = useState(0);
   const openSaleModal = (productId: string | null = null) => {
@@ -121,18 +137,23 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     return { revenue, units, profit: revenue - cost, hasCost: cost > 0 };
   }, [sales]);
 
-  const ativos = products.filter(p => p.is_active).length;
-  const acabando = products.filter(p => p.stock !== null && p.stock <= 2).length;
+  const ativos = products.filter(isSellable).length;
+  const acabando = products.filter(p => { const s = stockState(p); return s === 'out' || s === 'low'; }).length;
   const podeVender = ativos > 0;
+  const activeServices = services.filter(s => s.is_active);
 
   const openCreate = () => {
     setSelected(null);
     setName('');
     setPriceStr('0,00');
     setCostStr('0,00');
-    setTracksStock(false);
+    // Na aba Estoque, produto novo já nasce controlando a quantidade.
+    setTracksStock(aba === 'estoque');
     setStockStr('');
     setIsActive(true);
+    setUsage('sale');
+    setMinStockStr(String(DEFAULT_MIN_STOCK));
+    setUsedIn([]);
     setEditOpen(true);
   };
 
@@ -144,18 +165,24 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
     setTracksStock(p.stock !== null);
     setStockStr(p.stock !== null ? String(p.stock) : '');
     setIsActive(p.is_active);
+    setUsage(isSupply(p) ? 'supply' : 'sale');
+    setMinStockStr(String(minStockOf(p)));
+    setUsedIn(p.service_ids || []);
     setEditOpen(true);
   };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) { error('Falta o nome', 'Dê um nome para o produto.'); return; }
+    if (!name.trim()) { error('Falta o nome', usage === 'supply' ? 'Dê um nome para o material.' : 'Dê um nome para o produto.'); return; }
     const payload = {
       name: name.trim(),
-      priceCents: fromMoney(priceStr),
+      priceCents: usage === 'supply' ? 0 : fromMoney(priceStr),
       costCents: fromMoney(costStr),
       stock: tracksStock ? parseInt(stockStr.replace(/\D/g, ''), 10) || 0 : null,
       isActive,
+      usage,
+      minStock: parseInt(minStockStr.replace(/\D/g, ''), 10) || 0,
+      serviceIds: usage === 'supply' ? usedIn : null,
     };
     setSubmitting(true);
     try {
@@ -163,7 +190,10 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
         ? await updateProductAction(professionalId, selected.id, payload)
         : await createProductAction(professionalId, payload);
       if (!res.success) { error('Não foi possível salvar', res.error || 'Tente novamente.'); return; }
-      success(selected ? 'Produto atualizado' : 'Produto cadastrado', selected ? 'As alterações foram salvas.' : 'Ele já pode ser vendido.');
+      success(
+        selected ? 'Produto atualizado' : 'Produto cadastrado',
+        selected ? 'As alterações foram salvas.' : usage === 'supply' ? 'Ele já aparece na aba Estoque.' : 'Ele já pode ser vendido.',
+      );
       setEditOpen(false);
       router.refresh();
     } catch {
@@ -231,7 +261,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
           acabando > 0 ? `${acabando} acabando` : null,
         ]}
         title="Produtos"
-        description="O que você vende além do serviço. Cada venda entra no seu faturamento."
+        description="O que você vende e o material que você usa. Cada venda entra no faturamento, e o estoque guarda cada compra e cada saída."
         actions={
           podeVender ? (
             <>
@@ -279,6 +309,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
           items={[
             { key: 'catalogo', label: 'Catálogo' },
             { key: 'vendas', label: `Vendas${sales.length ? ` (${sales.length})` : ''}` },
+            { key: 'estoque', label: `Estoque${acabando ? ` (${acabando})` : ''}` },
           ]}
         />
         {aba === 'catalogo' && products.length > 6 && (
@@ -327,21 +358,25 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                 num: true,
                 className: 'whitespace-nowrap',
                 sortValue: (p) => p.price_cents,
-                cell: (p) => <span className="num font-semibold text-heading">{brl(p.price_cents)}</span>,
+                cell: (p) => isSupply(p)
+                  ? <span className="text-n-400">—</span>
+                  : <span className="num font-semibold text-heading">{brl(p.price_cents)}</span>,
               },
               {
                 key: 'stock',
                 header: 'Estoque',
                 className: 'whitespace-nowrap',
                 sortValue: (p) => (p.stock === null ? -1 : p.stock),
-                cell: (p) => <StockLabel stock={p.stock} />,
+                cell: (p) => <StockLabel product={p} />,
               },
               {
                 key: 'active',
                 header: 'À venda',
                 className: 'whitespace-nowrap',
-                sortValue: (p) => (p.is_active ? 1 : 0),
-                cell: (p) => (
+                sortValue: (p) => (isSupply(p) ? -1 : p.is_active ? 1 : 0),
+                cell: (p) => isSupply(p) ? (
+                  <span className="text-caption text-n-500">Uso no atendimento</span>
+                ) : (
                   <div onClick={(e) => e.stopPropagation()}>
                     <Toggle
                       checked={p.is_active}
@@ -359,7 +394,9 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                 {/* Nome inteiro (até 2 linhas): com três botões ao lado, uma linha só cortava "Shampoo hidr…". */}
                 <p className="text-body-sm font-semibold text-heading line-clamp-2">{p.name}</p>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-caption text-n-500">
-                  <span className="num font-semibold text-heading">{brl(p.price_cents)}</span>
+                  {isSupply(p)
+                    ? <span>Uso no atendimento</span>
+                    : <span className="num font-semibold text-heading">{brl(p.price_cents)}</span>}
                   {p.stock !== null && (
                     <>
                       <span className="text-n-300" aria-hidden>·</span>
@@ -368,7 +405,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
                         : <span className="num">{p.stock} em estoque</span>}
                     </>
                   )}
-                  {!p.is_active && (
+                  {!p.is_active && !isSupply(p) && (
                     <>
                       <span className="text-n-300" aria-hidden>·</span>
                       <span>Fora de venda</span>
@@ -379,7 +416,7 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
             )}
             actions={(p) => (
               <>
-                {p.is_active && (
+                {isSellable(p) && (
                   <Button
                     variant="ghost" size="sm" iconOnly
                     aria-label={`Vender ${p.name}`}
@@ -454,6 +491,21 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
         </Card>
       )}
 
+      {/* ===================== ESTOQUE ===================== */}
+      {aba === 'estoque' && (
+        <StockPanel
+          professionalId={professionalId}
+          products={products}
+          sales={sales}
+          moves={moves}
+          suppliers={suppliers}
+          services={services}
+          appointments={appointments}
+          onEditProduct={openEdit}
+          onNewProduct={openCreate}
+        />
+      )}
+
       {/* ===================== JANELA DO PRODUTO ===================== */}
       <Modal
         open={editOpen}
@@ -468,30 +520,51 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
         }
       >
         <form id="produto-form" onSubmit={save} className="space-y-4">
+          <div>
+            <p className="text-caption font-semibold text-n-600 mb-2">Para que serve</p>
+            <Segmented
+              ariaLabel="Para que serve o produto"
+              value={usage}
+              onChange={setUsage}
+              items={[
+                { key: 'sale', label: 'Para vender' },
+                { key: 'supply', label: 'Uso no atendimento' },
+              ]}
+            />
+            {usage === 'supply' && (
+              <p className="text-caption text-n-500 mt-2">
+                Material que você gasta atendendo: gel, cera, algodão, descartáveis. Não aparece na venda; sai do estoque quando você dá baixa.
+              </p>
+            )}
+          </div>
+
           <Field
-            label="Nome do produto"
+            label={usage === 'supply' ? 'Nome do material' : 'Nome do produto'}
             required
             inputProps={{
               value: name,
               onChange: (e) => setName(e.target.value),
-              placeholder: 'Ex.: Shampoo hidratante 300 ml',
+              placeholder: usage === 'supply' ? 'Ex.: Gel construtor 30 g' : 'Ex.: Shampoo hidratante 300 ml',
               autoFocus: !selected,
             }}
           />
 
           <div className="grid grid-cols-2 gap-3">
+            {usage === 'sale' && (
+              <Field
+                label="Preço de venda (R$)"
+                required
+                inputProps={{
+                  value: priceStr,
+                  onChange: moneyInput(setPriceStr),
+                  inputMode: 'numeric',
+                  className: 'field-input num font-semibold',
+                }}
+              />
+            )}
             <Field
-              label="Preço de venda (R$)"
-              required
-              inputProps={{
-                value: priceStr,
-                onChange: moneyInput(setPriceStr),
-                inputMode: 'numeric',
-                className: 'field-input num font-semibold',
-              }}
-            />
-            <Field
-              label="Quanto você paga (R$)"
+              label={usage === 'supply' ? 'Quanto custa cada unidade (R$)' : 'Quanto você paga (R$)'}
+              className={usage === 'supply' ? 'col-span-2' : undefined}
               inputProps={{
                 value: costStr,
                 onChange: moneyInput(setCostStr),
@@ -501,40 +574,89 @@ export const ProductsPanel: React.FC<ProductsPanelProps> = ({
             />
           </div>
           <p className="text-caption text-n-500 -mt-1">
-            O custo é opcional: com ele, o Lume desconta o valor a cada venda e mostra o seu lucro. Se você já lança a compra dos produtos em Contas, deixe zerado.
+            {usage === 'supply'
+              ? 'Opcional. Com o custo, o Lume mostra quanto de material vai em cada atendimento. Ele se atualiza sozinho a cada compra registrada.'
+              : 'O custo é opcional: com ele, o Lume desconta o valor a cada venda e mostra o seu lucro. Ele se atualiza sozinho a cada compra registrada no estoque. Se você lança a compra dos produtos em Contas, deixe zerado.'}
           </p>
+
+          {usage === 'supply' && activeServices.length > 0 && (
+            <fieldset>
+              <legend className="text-caption font-semibold text-n-600 mb-2">Em quais serviços você usa</legend>
+              <div className="flex flex-wrap gap-2">
+                {activeServices.map(s => {
+                  const on = usedIn.includes(s.id);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={on}
+                      onClick={() => setUsedIn(prev => (on ? prev.filter(id => id !== s.id) : [...prev, s.id]))}
+                      className={`h-11 sm:h-9 px-3.5 rounded-full text-caption font-semibold transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${on ? 'bg-wine-700 text-n-0' : 'bg-surface-2 text-n-700 hover:bg-n-200'}`}
+                    >
+                      {s.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-caption text-n-500 mt-2">
+                {usedIn.length ? 'O rendimento conta só os atendimentos desses serviços.' : 'Sem escolher, o rendimento conta todos os atendimentos.'}
+              </p>
+            </fieldset>
+          )}
 
           <div className="border-t border-line pt-4 space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-body-sm text-ink">Controlar o estoque</p>
                 <p className="text-caption text-n-500">
-                  Cada venda baixa a quantidade sozinha, e você vê quando está acabando.
+                  {usage === 'supply'
+                    ? 'Você dá baixa quando usa, e o Lume avisa quando está acabando.'
+                    : 'Cada venda baixa a quantidade sozinha, e você vê quando está acabando.'}
                 </p>
               </div>
               <Toggle checked={tracksStock} onChange={setTracksStock} label="Controlar o estoque deste produto" />
             </div>
             {tracksStock && (
-              <Field
-                label="Quantas unidades você tem agora"
-                inputProps={{
-                  value: stockStr,
-                  onChange: (e) => setStockStr(e.target.value.replace(/\D/g, '').slice(0, 5)),
-                  inputMode: 'numeric',
-                  placeholder: '0',
-                  className: 'field-input num font-semibold',
-                }}
-              />
-            )}
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className="text-body-sm text-ink">Produto à venda</p>
-                <p className="text-caption text-n-500">
-                  Desligado, ele some da janela de venda. O que já foi vendido continua no histórico.
-                </p>
+              <div className="grid grid-cols-2 gap-3">
+                <Field
+                  label="Quantas unidades você tem agora"
+                  inputProps={{
+                    value: stockStr,
+                    onChange: (e) => setStockStr(e.target.value.replace(/\D/g, '').slice(0, 5)),
+                    inputMode: 'numeric',
+                    placeholder: '0',
+                    className: 'field-input num font-semibold',
+                  }}
+                />
+                <Field
+                  label="Avisar quando chegar em"
+                  inputProps={{
+                    value: minStockStr,
+                    onChange: (e) => setMinStockStr(e.target.value.replace(/\D/g, '').slice(0, 3)),
+                    inputMode: 'numeric',
+                    placeholder: '0',
+                    className: 'field-input num font-semibold',
+                  }}
+                />
               </div>
-              <Toggle checked={isActive} onChange={setIsActive} label="Produto à venda" />
-            </div>
+            )}
+            {tracksStock && selected && selected.stock !== null && (
+              <p className="text-caption text-n-500 -mt-1">
+                Mudar a quantidade aqui fica registrado como conferência. Compras e baixas se lançam na aba Estoque.
+              </p>
+            )}
+            {usage === 'sale' && (
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-body-sm text-ink">Produto à venda</p>
+                  <p className="text-caption text-n-500">
+                    Desligado, ele some da janela de venda. O que já foi vendido continua no histórico.
+                  </p>
+                </div>
+                <Toggle checked={isActive} onChange={setIsActive} label="Produto à venda" />
+              </div>
+            )}
           </div>
         </form>
       </Modal>

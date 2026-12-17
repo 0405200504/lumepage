@@ -24,7 +24,7 @@ import { themeToCssVars } from '@/lib/site/theme';
 import { resolveLinks, type ResolvedLink } from '@/lib/site/config';
 import type { PublicPlace } from '@/lib/locations/places';
 import {
-  SiteImage, initials, formatPrice, formatDuration,
+  SiteImage, initials, ServicePrice, formatDuration,
   IconWhatsApp, IconInstagram, IconMapPin, IconArrow, IconClock,
 } from '../shared';
 
@@ -210,7 +210,7 @@ export default function LinksPage({ config, services, onBook, places = [] }: Lin
                       <IconClock /> {formatDuration(s.durationMinutes)}
                     </span>
                   </span>
-                  <span className="pr">{formatPrice(s.priceCents)}</span>
+                  <span className="pr"><ServicePrice service={s} /></span>
                 </button>
               ))}
             </div>

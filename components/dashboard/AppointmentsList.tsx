@@ -3,10 +3,10 @@
 import React, { useMemo, useState } from 'react';
 import { PAYMENT_METHODS as PAYMENT_OPTIONS, PAYMENT_UNDECIDED } from '@/lib/payment';
 import { useRouter } from 'next/navigation';
-import { Appointment, Setting, AppointmentStatus, Service, Client, Product, ProductSale } from '@/types/database';
+import { Appointment, Setting, AppointmentStatus, Service, Client, Product, ProductSale, ProfessionalLocation, AvailabilityRule, ExtraDay } from '@/types/database';
 import {
   MessageCircle, Check, X, CheckCircle, Ban, Bell, Trash2, Plus, Pencil, RotateCcw, MoreHorizontal,
-  DoorOpen, UserCheck,
+  DoorOpen, UserCheck, MapPin,
 } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import { Portal } from '../ui/Portal';
@@ -28,6 +28,8 @@ import { useReception } from './useReception';
 import { resolveAppointmentServices, sumPriceCents, sumDurationMinutes, formatServiceNames, serviceIdsOf } from '@/lib/appointments/services';
 import { buildReminderLink, buildWhatsappLink, fillTemplate, formatDateBR, formatPriceBRL } from '@/lib/whatsapp';
 import { productSaleRevenueCents } from '@/lib/finance';
+import { bookingLocationId, isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation } from '@/lib/locations/places';
+import { priceAt } from '@/lib/locations/prices';
 import { FinishAppointmentModal } from './FinishAppointmentModal';
 
 const PAYMENT_METHODS: string[] = [...PAYMENT_OPTIONS, PAYMENT_UNDECIDED];
@@ -44,6 +46,10 @@ interface AppointmentsListProps {
   productSales?: ProductSale[];
   /** Recepção ligada: link de confirmação de cada horário, para ir junto no lembrete. */
   presenceLinks?: Record<string, string>;
+  /** Quem atende em vários lugares: o local de cada dia decide o preço do serviço. */
+  locations?: ProfessionalLocation[];
+  availabilityRules?: AvailabilityRule[];
+  extraDays?: ExtraDay[];
 }
 
 // Duração real usada no agendamento (fim − início, em minutos)
@@ -70,6 +76,9 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   products = [],
   productSales = [],
   presenceLinks,
+  locations = [],
+  availabilityRules = [],
+  extraDays = [],
 }) => {
   const router = useRouter();
   const { success, error, info } = useToast();
@@ -121,7 +130,24 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   // Serviços resolvidos / rótulo / total de um agendamento (multi-serviço)
   const apptServices = (app: Appointment) => resolveAppointmentServices(app, services);
   const apptServiceLabel = (app: Appointment) => formatServiceNames(apptServices(app)) || app.service?.name || 'Serviço';
-  const apptTotalCents = (app: Appointment) => sumPriceCents(apptServices(app));
+  // O total é sempre no preço do local do atendimento (vários locais, preços diferentes).
+  const apptTotalCents = (app: Appointment) => sumPriceCents(apptServices(app), app.location_id);
+  /** Local em que cai um atendimento marcado numa data (null = conta de um lugar só). */
+  const placeOn = (date: string) => (date ? bookingLocationId(date, availabilityRules, extraDays, locations) : null);
+  // Vários locais: o nome do lugar aparece na lista, porque é ele que explica
+  // dois preços para o mesmo serviço. Conta de um lugar só: nada muda.
+  const multiPlace = isMultiPlace(locations);
+  /** Onde ela atende naquele dia (null = um lugar só, ou dia sem horário fixo). */
+  const placeOfDay = (iso: string): string | null => {
+    if (!multiPlace) return null;
+    const id = locationIdForDate(iso, availabilityRules, extraDays, locations);
+    return id ? resolveLocation(id, locations)?.name ?? null : null;
+  };
+  const placeOfAppt = (app: Appointment): string | null =>
+    (multiPlace ? placeOfAppointment(app, availabilityRules, extraDays, locations)?.name ?? null : null);
+  /** Nome do local cujo preço está valendo numa janela (null = um lugar só, ou preço padrão). */
+  const placeNameOf = (id: string | null): string | null =>
+    (multiPlace && id ? resolveLocation(id, locations)?.name ?? null : null);
 
   // Produtos que saíram na comanda de cada atendimento (vendas com vínculo).
   const comandaByAppt = useMemo(() => {
@@ -171,7 +197,8 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
     });
   };
 
-  const nTotalCents = sumPriceCents(activeServices.filter(s => nServiceIds.includes(s.id)));
+  const nPlaceId = placeOn(nDate);
+  const nTotalCents = sumPriceCents(activeServices.filter(s => nServiceIds.includes(s.id)), nPlaceId);
 
   const createManual = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -374,7 +401,9 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
       setSavingEdit(false);
     }
   };
-  const eTotalCents = sumPriceCents(activeServices.filter(s => eServiceIds.includes(s.id)));
+  // Sem trocar o dia, o atendimento fica no local em que já estava.
+  const ePlaceId = editApp && eDate === editApp.date ? editApp.location_id ?? null : placeOn(eDate);
+  const eTotalCents = sumPriceCents(activeServices.filter(s => eServiceIds.includes(s.id)), ePlaceId);
 
   // ── Lixeira de agendamentos ─────────────────────────────────────────────
   const openTrash = async () => {
@@ -627,11 +656,17 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
           {porDia.slice(0, visibleDays).map(({ iso, rotulo, apps }) => (
             <section key={iso}>
               {/* Cabeçalho do dia: gruda no topo enquanto o dia rola. */}
-              <div className="sticky top-[60px] lg:top-24 z-10 -mx-4 px-4 lg:mx-0 lg:px-0 py-2 bg-bg/85 backdrop-blur-[20px] flex items-baseline gap-2">
+              <div className="sticky top-[60px] lg:top-24 z-10 -mx-4 px-4 lg:mx-0 lg:px-0 py-2 bg-bg/85 backdrop-blur-[20px] flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                 <h2 className="text-h3 text-heading">{rotulo}</h2>
                 <span className="mono-micro text-n-500">
                   {apps.length} {apps.length === 1 ? 'HORÁRIO' : 'HORÁRIOS'}
                 </span>
+                {/* Vários locais: onde ela atende neste dia. */}
+                {placeOfDay(iso) && (
+                  <span className="inline-flex items-center gap-1 self-center text-caption font-semibold text-wine-700">
+                    <MapPin className="h-3.5 w-3.5" aria-hidden />{placeOfDay(iso)}
+                  </span>
+                )}
               </div>
 
               <div className="card p-0 overflow-hidden mt-1">
@@ -659,6 +694,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                               {apptServiceLabel(app)} · {realDurationMin(app)}MIN
                               {apptTotalCents(app) > 0 ? ` · ${formatPriceBRL(apptTotalCents(app))}` : ''}
                             </p>
+                            {/* Vários locais: o lugar aparece na linha quando não é o do
+                                cabeçalho do dia (horário encaixado em outro local, ou dia
+                                sem horário fixo). */}
+                            {placeOfAppt(app) && placeOfAppt(app) !== placeOfDay(iso) && (
+                              <p className={`mt-1 flex items-center gap-1 text-caption font-semibold ${placeOfDay(iso) ? 'text-warning' : 'text-n-600'}`}>
+                                <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                                <span className="truncate">{placeOfAppt(app)}</span>
+                              </p>
+                            )}
                             {/* O que a cliente levou na comanda deste atendimento. */}
                             {comandaByAppt.get(app.id)?.map(sale => (
                               <p key={sale.id} className="mono-micro text-n-500 truncate mt-1">
@@ -911,7 +955,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                             sel ? 'bg-wine-700 text-white border-wine-700' : 'bg-white text-n-600 border-n-200 hover:border-wine-700/40'
                           }`}>
                           <span>{s.name} · {s.duration_minutes} min</span>
-                          <span className={sel ? 'text-white/90' : 'text-n-400'}>{formatPriceBRL(s.price_cents)}</span>
+                          <span className={sel ? 'text-white/90' : 'text-n-400'}>{formatPriceBRL(priceAt(s, nPlaceId))}</span>
                         </button>
                       );
                     })}
@@ -919,6 +963,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                   {nServiceIds.length > 0 && (
                     <p className="text-caption font-bold text-wine-700 mt-1.5">
                       Total: {formatPriceBRL(nTotalCents)} · {nServiceIds.length} serviço{nServiceIds.length !== 1 ? 's' : ''}
+                    </p>
+                  )}
+                  {/* Vários locais: os valores acima são os do local do dia escolhido. */}
+                  {multiPlace && (
+                    <p className="mt-1 flex items-center gap-1 text-caption text-n-500">
+                      <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      {placeNameOf(nPlaceId)
+                        ? `Valores de ${placeNameOf(nPlaceId)}, o local deste dia.`
+                        : 'Escolha a data para ver os valores do local.'}
                     </p>
                   )}
                 </div>
@@ -1029,13 +1082,19 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                           sel ? 'bg-wine-700 text-white border-wine-700' : 'bg-white text-n-600 border-n-200 hover:border-wine-700/40'
                         }`}>
                         <span>{s.name} · {s.duration_minutes} min</span>
-                        <span className={sel ? 'text-white/90' : 'text-n-400'}>{formatPriceBRL(s.price_cents)}</span>
+                        <span className={sel ? 'text-white/90' : 'text-n-400'}>{formatPriceBRL(priceAt(s, ePlaceId))}</span>
                       </button>
                     );
                   })}
                 </div>
                 {eServiceIds.length > 0 && (
                   <p className="text-caption font-bold text-wine-700 mt-1.5">Total: {formatPriceBRL(eTotalCents)}</p>
+                )}
+                {placeNameOf(ePlaceId) && (
+                  <p className="mt-1 flex items-center gap-1 text-caption text-n-500">
+                    <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    Valores de {placeNameOf(ePlaceId)}, o local deste atendimento.
+                  </p>
                 )}
               </div>
               <div className="grid grid-cols-2 gap-3">

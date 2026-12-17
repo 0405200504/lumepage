@@ -18,7 +18,7 @@ import { themeToCssVars } from '@/lib/site/theme';
 import { Reveal, REVEAL_CSS } from '../Reveal';
 import {
   SiteImage, ImageFallback, Paragraphs, Stars, initials,
-  formatPrice, formatDuration, buildNav, SECTION_ANCHOR,
+  ServicePrice, formatDuration, buildNav, SECTION_ANCHOR,
   whatsappHref, instagramHref, mapsHref, siteAddresses,
   IconWhatsApp, IconInstagram, IconMapPin, IconClock,
   IconMenu, IconClose, IconChevron,
@@ -302,7 +302,7 @@ export default function GoldPremium({ config, services, sections, onBook, previe
                   <Reveal key={s.id} delay={(i % 4) * 60}>
                     <div className="price-row">
                       <h3 className="price-name"><span>{s.name}</span></h3>
-                      {content.services.showPrices && <span className="price-val">{formatPrice(s.priceCents)}</span>}
+                      {content.services.showPrices && <span className="price-val"><ServicePrice service={s} /></span>}
                       {content.services.showDuration && <span className="price-dur">{formatDuration(s.durationMinutes)}</span>}
                       {s.description && <p className="price-desc">{s.description}</p>}
                       <button type="button" className="btn btn-outline" onClick={() => onBook(s.id)}>Agendar</button>

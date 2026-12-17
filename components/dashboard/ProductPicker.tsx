@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
 import type { Product } from '@/types/database';
 import { brl } from '@/lib/format';
+import { isSellable } from '@/lib/products/stock';
 import { SearchField } from '../ui/SearchField';
 
 /**
@@ -52,7 +53,7 @@ export const ProductPicker: React.FC<{
   const [busca, setBusca] = useState('');
 
   // Só o que está à venda.
-  const available = useMemo(() => products.filter(p => p.is_active), [products]);
+  const available = useMemo(() => products.filter(isSellable), [products]);
   const visible = useMemo(() => {
     const q = fold(busca);
     return q ? available.filter(p => fold(p.name).includes(q)) : available;

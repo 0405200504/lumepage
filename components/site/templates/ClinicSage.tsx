@@ -18,7 +18,7 @@ import { themeToCssVars } from '@/lib/site/theme';
 import { Reveal, REVEAL_CSS } from '../Reveal';
 import {
   SiteImage, ImageFallback, Paragraphs, Stars, initials,
-  formatPrice, formatDuration, buildNav, SECTION_ANCHOR,
+  ServicePrice, formatDuration, buildNav, SECTION_ANCHOR,
   whatsappHref, instagramHref, mapsHref, siteAddresses,
   IconWhatsApp, IconInstagram, IconMapPin, IconClock, IconMail,
   IconMenu, IconClose, IconChevron, IconArrow, IconSparkle,
@@ -277,7 +277,7 @@ export default function ClinicSage({ config, services, sections, onBook, preview
                       {s.imageUrl && <div className="card-img"><SiteImage src={s.imageUrl} alt={s.name} /></div>}
                       {(content.services.showPrices || content.services.showDuration) && (
                         <div className="card-meta">
-                          {content.services.showPrices && <span className="card-price">{formatPrice(s.priceCents)}</span>}
+                          {content.services.showPrices && <span className="card-price"><ServicePrice service={s} /></span>}
                           {content.services.showDuration && <span className="card-dur">{formatDuration(s.durationMinutes)}</span>}
                         </div>
                       )}

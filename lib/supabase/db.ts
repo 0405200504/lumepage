@@ -5,10 +5,13 @@ import {
   TimeBlock, Setting, Client, Appointment, AppointmentStatus,
   Transaction, Task, FixedExpense, Salon, WaitlistEntry, WaitlistStatus,
   WhatsAppSettings, WhatsAppConversation, GoogleCalendarConnection,
-  AnamnesisForm, AnamnesisResponse, ExtraDay, Product, ProductSale, ProfessionalLocation
+  AnamnesisForm, AnamnesisResponse, ExtraDay, Product, ProductSale, ProfessionalLocation,
+  ProductSupplier, StockMove
 } from '@/types/database';
 import type { ProfessionalSite, SiteConfig, SiteStatus } from '@/types/site';
 import { syncAppointmentToGoogle } from '@/lib/google/calendar';
+import { sumPriceAt } from '@/lib/locations/prices';
+import { writeTolerant } from './tolerant-write';
 
 /**
  * Cliente de banco para uso EXCLUSIVO no servidor.
@@ -64,6 +67,17 @@ async function withoutLocationIfMissing<T>(
 
 const PRODUCTS_MIGRATION_HINT = 'Os produtos ainda não foram ativados nesta conta. Rode supabase/migration_v52_products.sql no Supabase.';
 
+export const STOCK_MIGRATION_HINT = 'O controle de estoque completo ainda não foi ativado nesta conta. Rode supabase/migration_v59_estoque.sql no Supabase.';
+
+/** Colunas de products que nasceram na v59. Sem a migração, a gravação repete sem elas. */
+const STOCK_PRODUCT_COLUMNS = ['usage', 'min_stock', 'service_ids'] as const;
+
+function withoutStockColumns<T extends Record<string, unknown>>(row: T): Record<string, unknown> {
+  const rest: Record<string, unknown> = { ...row };
+  for (const c of STOCK_PRODUCT_COLUMNS) delete rest[c];
+  return rest;
+}
+
 function warnMigration(table: string) {
   console.warn(`[${table}] Tabela ausente — rode supabase/migration_v3.sql no Supabase para ativar o módulo.`);
 }
@@ -71,13 +85,6 @@ function warnMigration(table: string) {
 /** Valida formato UUID (colunas id são UUID — nunca gravar id improvisado). */
 function isUuid(v: unknown): boolean {
   return typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
-}
-
-/** Erro do Postgres "coluna não existe" (42703) — usado p/ fallback gracioso
- *  quando uma migração opcional (ex.: v24 cost_cents) ainda não foi rodada. */
-function isMissingColumnError(error: unknown, column: string): boolean {
-  const e = error as { code?: string; message?: string } | null;
-  return !!e && (e.code === '42703' || (typeof e.message === 'string' && e.message.includes(column)));
 }
 
 /**
@@ -142,6 +149,19 @@ function omitKey<T extends Record<string, unknown>>(obj: T, key: string): Omit<T
   const { [key]: _drop, ...rest } = obj;
   return rest;
 }
+
+/** Colunas de services que dependem de migração manual: custo (v24) e preço por local (v60). */
+const OPTIONAL_SERVICE_COLUMNS = ['cost_cents', 'location_prices'] as const;
+
+/**
+ * Grava um serviço tolerando coluna de migração ainda não rodada: o serviço é
+ * salvo do mesmo jeito, sem o campo que o banco ainda não tem. Quem precisa
+ * saber se o campo novo pegou confere na linha devolvida.
+ */
+const writeServiceRow = (
+  row: Record<string, unknown>,
+  run: (row: Record<string, unknown>) => PromiseLike<{ data: Service | null; error: { code?: string; message?: string } | null }>,
+): Promise<Service> => writeTolerant<Service>(row, OPTIONAL_SERVICE_COLUMNS, run);
 
 /**
  * Máximo de mensagens guardadas por conversa do WhatsApp. O histórico inteiro
@@ -413,20 +433,9 @@ export const dbService = {
   // Cria um serviço deixando o banco gerar o UUID (NÃO passar id manual — services.id é UUID)
   createService: async (data: Omit<Service, 'id' | 'created_at' | 'updated_at'>): Promise<Service> => {
     if (isSupabaseConfigured) {
-      const { data: result, error } = await getDb()
-        .from('services')
-        .insert(data)
-        .select()
-        .single();
-      // Fallback: coluna cost_cents ainda não existe (migração v24 não rodada).
-      if (error && isMissingColumnError(error, 'cost_cents')) {
-        const { data: retry, error: retryErr } = await getDb()
-          .from('services').insert(omitKey(data as Record<string, unknown>, 'cost_cents')).select().single();
-        if (retryErr) throw retryErr;
-        return retry;
-      }
-      if (error) throw error;
-      return result;
+      // Tolera as colunas de migração pendente (custo da v24, preço por local da v60).
+      return writeServiceRow(data as Record<string, unknown>, row =>
+        getDb().from('services').insert(row).select().single());
     }
     return mockDb.createService(data);
   },
@@ -439,28 +448,12 @@ export const dbService = {
       // Se o id não for um UUID válido, é criação → insere deixando o banco gerar o id.
       if (isUuid(id)) {
         const payload = { ...patch, professional_id, updated_at: new Date().toISOString() };
-        const { data: result, error } = await getDb()
-          .from('services').update(payload).eq('id', id).eq('professional_id', professional_id).select().single();
-        if (error && isMissingColumnError(error, 'cost_cents')) {
-          const { data: retry, error: retryErr } = await getDb()
-            .from('services').update(omitKey(payload, 'cost_cents')).eq('id', id).eq('professional_id', professional_id).select().single();
-          if (retryErr) throw retryErr;
-          return retry;
-        }
-        if (error) throw error;
-        return result;
+        return writeServiceRow(payload, row =>
+          getDb().from('services').update(row).eq('id', id).eq('professional_id', professional_id).select().single());
       }
       const insertPayload = { ...patch, professional_id };
-      const { data: result, error } = await getDb()
-        .from('services').insert(insertPayload).select().single();
-      if (error && isMissingColumnError(error, 'cost_cents')) {
-        const { data: retry, error: retryErr } = await getDb()
-          .from('services').insert(omitKey(insertPayload, 'cost_cents')).select().single();
-        if (retryErr) throw retryErr;
-        return retry;
-      }
-      if (error) throw error;
-      return result;
+      return writeServiceRow(insertPayload, row =>
+        getDb().from('services').insert(row).select().single());
     }
     return mockDb.upsertService(data);
   },
@@ -656,7 +649,7 @@ export const dbService = {
       // seu próprio comando best-effort. Assim, se UMA coluna não existir no banco (migração
       // pendente), ela apenas não persiste e avisa no log — sem derrubar o salvamento das
       // demais nem retornar erro para a profissional.
-      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, reception_enabled, ...core } = data as Partial<Setting> & { professional_id: string };
+      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, reception_enabled, reception_button, ...core } = data as Partial<Setting> & { professional_id: string };
       const { data: result, error } = await getDb()
         .from('settings')
         .upsert(core, { onConflict: 'professional_id' })
@@ -673,6 +666,7 @@ export const dbService = {
         { key: 'public_slots_limit', value: public_slots_limit, migration: 'migration_v7.sql' },
         { key: 'payment_fees', value: payment_fees, migration: 'migration_v54_contatos_pagamento.sql' },
         { key: 'reception_enabled', value: reception_enabled, migration: 'migration_v58_recepcao.sql' },
+        { key: 'reception_button', value: reception_button, migration: 'migration_v61_botao_confirmar.sql' },
       ];
       for (const { key, value, migration } of optional) {
         if (value === undefined) continue;
@@ -1306,7 +1300,8 @@ export const dbService = {
 
       const ids = appt.service_ids && appt.service_ids.length ? appt.service_ids : [appt.service_id];
       const services = await dbService.getServicesByIds(ids);
-      const totalCents = services.reduce((sum, s) => sum + (s.price_cents || 0), 0);
+      // Preço do local do atendimento (quem atende em vários lugares pode cobrar diferente em cada um).
+      const totalCents = sumPriceAt(services, appt.location_id);
       if (totalCents <= 0) return;
       const serviceNames = services.map(s => s.name).join(' + ') || 'Atendimento';
 
@@ -1539,7 +1534,11 @@ export const dbService = {
 
   createProduct: async (data: Omit<Product, 'id' | 'created_at' | 'updated_at'>): Promise<Product> => {
     if (isSupabaseConfigured) {
-      const { data: result, error } = await getDb().from('products').insert(data).select().single();
+      let { data: result, error } = await getDb().from('products').insert(data).select().single();
+      // Sem a v59 o produto é gravado do mesmo jeito, só sem tipo, mínimo e serviços.
+      if (error && isMissingColumn(error) && STOCK_PRODUCT_COLUMNS.some(c => c in data)) {
+        ({ data: result, error } = await getDb().from('products').insert(withoutStockColumns(data as unknown as Record<string, unknown>)).select().single());
+      }
       if (error) {
         if (isMissingTable(error)) throw new Error(PRODUCTS_MIGRATION_HINT);
         throw error;
@@ -1553,16 +1552,20 @@ export const dbService = {
   updateProduct: async (
     id: string,
     professionalId: string,
-    patch: Partial<Pick<Product, 'name' | 'description' | 'price_cents' | 'cost_cents' | 'stock' | 'is_active'>>,
+    patch: Partial<Pick<Product, 'name' | 'description' | 'price_cents' | 'cost_cents' | 'stock' | 'is_active' | 'usage' | 'min_stock' | 'service_ids'>>,
   ): Promise<Product | null> => {
     if (isSupabaseConfigured) {
-      const { data: result, error } = await getDb()
+      const write = (row: Record<string, unknown>) => getDb()
         .from('products')
-        .update({ ...patch, updated_at: new Date().toISOString() })
+        .update({ ...row, updated_at: new Date().toISOString() })
         .eq('id', id)
         .eq('professional_id', professionalId)
         .select()
         .maybeSingle();
+      let { data: result, error } = await write(patch);
+      if (error && isMissingColumn(error) && STOCK_PRODUCT_COLUMNS.some(c => c in patch)) {
+        ({ data: result, error } = await write(withoutStockColumns(patch)));
+      }
       if (error) {
         if (isMissingTable(error)) throw new Error(PRODUCTS_MIGRATION_HINT);
         throw error;
@@ -1697,20 +1700,157 @@ export const dbService = {
 
   // Soma (venda desfeita) ou tira (venda feita) do estoque. Produto sem controle
   // de estoque (stock NULL) fica como está; o estoque não desce abaixo de zero.
-  adjustProductStock: async (id: string, professionalId: string, delta: number): Promise<void> => {
-    if (!delta) return;
+  // Devolve o quanto o saldo mudou DE FATO (0 = não controla, ou já estava em
+  // zero): é esse número que vai para o histórico, para ele sempre bater.
+  adjustProductStock: async (id: string, professionalId: string, delta: number): Promise<number> => {
+    if (!delta) return 0;
     if (isSupabaseConfigured) {
       const { data, error } = await getDb()
         .from('products').select('stock').eq('id', id).eq('professional_id', professionalId).maybeSingle();
-      if (error || !data || data.stock === null || data.stock === undefined) return;
-      const next = Math.max(0, Number(data.stock) + delta);
+      if (error || !data || data.stock === null || data.stock === undefined) return 0;
+      const before = Number(data.stock);
+      const next = Math.max(0, before + delta);
       const { error: upErr } = await getDb()
         .from('products').update({ stock: next, updated_at: new Date().toISOString() })
         .eq('id', id).eq('professional_id', professionalId);
-      if (upErr) console.warn('[produtos] ajuste de estoque falhou:', upErr.message);
-      return;
+      if (upErr) { console.warn('[produtos] ajuste de estoque falhou:', upErr.message); return 0; }
+      return next - before;
     }
-    mockDb.adjustProductStock(id, delta);
+    return mockDb.adjustProductStock(id, delta);
+  },
+
+  // ===================== ESTOQUE: MOVIMENTOS E FORNECEDORES — migração v59 =====================
+  // Sem as tabelas, as leituras devolvem [] (a aba Estoque abre vazia) e as
+  // escritas avisam que falta a migração. A baixa por venda é "melhor esforço":
+  // quem chama ignora a falha, porque a venda não pode cair por causa do histórico.
+  getStockMovesByProfessional: async (profId: string): Promise<StockMove[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_stock_moves')
+        .select('*')
+        .eq('professional_id', profId)
+        // Do mais novo para o mais antigo: se a lista um dia passar do limite de
+        // linhas do banco, o que fica de fora é o passado distante, e a tela o
+        // resume como "estoque que já existia". (A tela reordena por conta própria.)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false });
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getStockMovesByProfessional(profId);
+  },
+
+  getStockMoveById: async (id: string, professionalId: string): Promise<StockMove | null> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_stock_moves').select('*').eq('id', id).eq('professional_id', professionalId).maybeSingle();
+      if (error) {
+        if (isMissingTable(error)) return null;
+        throw error;
+      }
+      return data;
+    }
+    return mockDb.getStockMovesByProfessional(professionalId).find(m => m.id === id) || null;
+  },
+
+  /**
+   * A saída do estoque que uma venda causou. Três respostas, e a diferença
+   * importa na hora de desfazer a venda:
+   *   movimento  → a venda tirou essas unidades;
+   *   null       → há história e esta venda não tirou nada (estoque em zero,
+   *                ou produto que não controlava);
+   *   undefined  → não há história para consultar (migração v59 pendente).
+   */
+  getStockMoveBySale: async (saleId: string, professionalId: string): Promise<StockMove | null | undefined> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_stock_moves').select('*').eq('sale_id', saleId).eq('professional_id', professionalId).maybeSingle();
+      if (error) return undefined;
+      return data;
+    }
+    return mockDb.getStockMovesByProfessional(professionalId).find(m => m.sale_id === saleId) || null;
+  },
+
+  createStockMove: async (data: Omit<StockMove, 'id' | 'created_at'>): Promise<StockMove> => {
+    if (isSupabaseConfigured) {
+      const { data: result, error } = await getDb().from('product_stock_moves').insert(data).select().single();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(STOCK_MIGRATION_HINT);
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.createStockMove(data);
+  },
+
+  deleteStockMove: async (id: string, professionalId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb().from('product_stock_moves').delete().eq('id', id).eq('professional_id', professionalId);
+      if (error && !isMissingTable(error)) throw error;
+      return true;
+    }
+    return mockDb.deleteStockMove(id);
+  },
+
+  getSuppliersByProfessional: async (profId: string): Promise<ProductSupplier[]> => {
+    if (isSupabaseConfigured) {
+      const { data, error } = await getDb()
+        .from('product_suppliers').select('*').eq('professional_id', profId).order('name');
+      if (error) {
+        if (isMissingTable(error)) return [];
+        throw error;
+      }
+      return data || [];
+    }
+    return mockDb.getSuppliersByProfessional(profId);
+  },
+
+  createSupplier: async (data: Omit<ProductSupplier, 'id' | 'created_at' | 'updated_at'>): Promise<ProductSupplier> => {
+    if (isSupabaseConfigured) {
+      const { data: result, error } = await getDb().from('product_suppliers').insert(data).select().single();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(STOCK_MIGRATION_HINT);
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.createSupplier(data);
+  },
+
+  // UPDATE escopado por id + professional_id: só edita os PRÓPRIOS fornecedores.
+  updateSupplier: async (
+    id: string,
+    professionalId: string,
+    patch: Partial<Pick<ProductSupplier, 'name' | 'whatsapp' | 'notes'>>,
+  ): Promise<ProductSupplier | null> => {
+    if (isSupabaseConfigured) {
+      const { data: result, error } = await getDb()
+        .from('product_suppliers')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id)
+        .eq('professional_id', professionalId)
+        .select()
+        .maybeSingle();
+      if (error) {
+        if (isMissingTable(error)) throw new Error(STOCK_MIGRATION_HINT);
+        throw error;
+      }
+      return result;
+    }
+    return mockDb.updateSupplier(id, professionalId, patch);
+  },
+
+  // As compras já feitas ficam (supplier_id vira NULL; o nome está na compra).
+  deleteSupplier: async (id: string, professionalId: string): Promise<boolean> => {
+    if (isSupabaseConfigured) {
+      const { error } = await getDb().from('product_suppliers').delete().eq('id', id).eq('professional_id', professionalId);
+      if (error && !isMissingTable(error)) throw error;
+      return true;
+    }
+    return mockDb.deleteSupplier(id, professionalId);
   },
 
   // ===================== ADMIN (LEITURAS GLOBAIS DA PLATAFORMA) =====================

@@ -18,7 +18,7 @@ import { themeToCssVars } from '@/lib/site/theme';
 import { Reveal, REVEAL_CSS } from '../Reveal';
 import {
   SiteImage, ImageFallback, Paragraphs, Stars, initials,
-  formatPrice, formatDuration, buildNav, SECTION_ANCHOR,
+  ServicePrice, formatDuration, buildNav, SECTION_ANCHOR,
   whatsappHref, instagramHref, mapsHref, siteAddresses,
   IconWhatsApp, IconInstagram, IconMapPin, IconClock,
   IconMenu, IconClose, IconChevron,
@@ -271,7 +271,7 @@ export default function EditorialBronze({ config, services, sections, onBook, pr
                         <button type="button" className="btn" onClick={() => onBook(s.id)}>Agendar</button>
                       </div>
                       <div className="num-side">
-                        {content.services.showPrices && <span className="num-price">{formatPrice(s.priceCents)}</span>}
+                        {content.services.showPrices && <span className="num-price"><ServicePrice service={s} /></span>}
                         {content.services.showDuration && <span className="num-dur">{formatDuration(s.durationMinutes)}</span>}
                       </div>
                     </div>

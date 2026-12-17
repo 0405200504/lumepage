@@ -295,7 +295,8 @@ export async function createManualAppointmentAction(input: {
           data: formatDateBR(date),
           horario: startTime.substring(0, 5),
           profissional: '',
-          preco: formatPriceBRL(sumPriceCents(services)),
+          // Preço do local do dia (quem atende em vários lugares pode cobrar diferente em cada um).
+          preco: formatPriceBRL(sumPriceCents(services, locationId)),
           forma_pagamento: input.paymentMethod || '',
           local: await messagePlace(professionalId, locationId),
         }, waSettings.custom_variables);
@@ -518,7 +519,8 @@ export async function createAppointmentAction(input: CreateAppointmentInput) {
           data: formatDateBR(date),
           horario: startTime,
           profissional: professional?.name || '',
-          preco: formatPriceBRL(sumPriceCents(activeServices)),
+          // O mesmo valor que a cliente viu ao escolher o local.
+          preco: formatPriceBRL(sumPriceCents(activeServices, locationId)),
           forma_pagamento: input.paymentMethod || '',
           local: placeForMessage(bookedPlace, professional),
         }, waSettings.custom_variables);

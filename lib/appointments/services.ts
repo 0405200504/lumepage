@@ -1,4 +1,5 @@
 import { Appointment, Service } from '@/types/database';
+import { sumPriceAt } from '@/lib/locations/prices';
 
 /** IDs de serviço de um agendamento (multi-serviço com fallback no service_id primário). */
 export function serviceIdsOf(appt: Pick<Appointment, 'service_id' | 'service_ids'>): string[] {
@@ -23,8 +24,16 @@ export function sumDurationMinutes(services: Pick<Service, 'duration_minutes'>[]
   return services.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
 }
 
-export function sumPriceCents(services: Pick<Service, 'price_cents'>[]): number {
-  return services.reduce((sum, s) => sum + (s.price_cents || 0), 0);
+/**
+ * Soma dos preços. Com o local do atendimento, cada serviço entra pelo preço
+ * daquele local (quem atende em vários lugares pode cobrar diferente em cada
+ * um); sem local, pelo preço padrão.
+ */
+export function sumPriceCents(
+  services: Pick<Service, 'price_cents' | 'location_prices'>[],
+  locationId?: string | null,
+): number {
+  return sumPriceAt(services, locationId);
 }
 
 /** Nomes dos serviços juntos, ex.: "Lash Lifting + Design". */

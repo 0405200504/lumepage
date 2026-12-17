@@ -15,14 +15,23 @@
 
 import type { Service } from '@/types/database';
 import type { PublicService } from '@/components/site/types';
+import { priceSpread } from '@/lib/locations/prices';
 
-/** Campos que a página pública pode mostrar. Nada de custo, flags ou ids de tenant. */
-export function toPublicService(service: Service): PublicService {
+/**
+ * Campos que a página pública pode mostrar. Nada de custo, flags ou ids de tenant.
+ *
+ * `placeIds` são os locais em que ela atende (vazio = um lugar só). Quem cobra
+ * diferente em cada local mostra o MENOR preço, marcado como "a partir de": a
+ * tabela por local não vai para a página, só o número que a cliente lê.
+ */
+export function toPublicService(service: Service, placeIds: string[] = []): PublicService {
+  const spread = priceSpread(service, placeIds);
   return {
     id: service.id,
     name: service.name,
     description: service.description,
-    priceCents: service.price_cents,
+    priceCents: spread.min,
+    ...(spread.varies ? { priceFrom: true } : {}),
     durationMinutes: service.duration_minutes,
     imageUrl: service.image_url ?? null,
   };
@@ -32,8 +41,8 @@ export function toPublicService(service: Service): PublicService {
  * Serviços que entram na página: ativos E marcados como visíveis para a cliente.
  * Mesmo critério de /agendar/<slug> — uma regra só, um comportamento só.
  */
-export function toPublicServices(services: Service[]): PublicService[] {
+export function toPublicServices(services: Service[], placeIds: string[] = []): PublicService[] {
   return services
     .filter(s => s.is_active && s.client_visible !== false)
-    .map(toPublicService);
+    .map(s => toPublicService(s, placeIds));
 }

@@ -28,7 +28,9 @@ export const Modal: React.FC<{
   /** Trava o fechamento enquanto salva. */
   busy?: boolean;
   className?: string;
-}> = ({ open, onClose, title, trail, footer, children, busy, className = '' }) => {
+  /** Título que é um nome dado pela profissional (um produto): quebra em linhas em vez de cortar. */
+  wrapTitle?: boolean;
+}> = ({ open, onClose, title, trail, footer, children, busy, className = '', wrapTitle = false }) => {
   const panelRef = useRef<HTMLDivElement>(null);
 
   // `onClose` costuma chegar como arrow nova a cada render do pai. Lido por
@@ -86,7 +88,7 @@ export const Modal: React.FC<{
                 {trail.filter(Boolean).join(' · ')}
               </MonoLabel>
             )}
-            <h2 className="text-h2 text-heading truncate">{title}</h2>
+            <h2 className={`text-h2 text-heading ${wrapTitle ? 'break-words' : 'truncate'}`}>{title}</h2>
           </div>
           <button
             type="button"

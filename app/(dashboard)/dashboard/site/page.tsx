@@ -53,7 +53,7 @@ export default async function MinhaPaginaPage() {
 
   // MESMO recorte da página pública (mesma função): o preview do editor não
   // pode enxergar um campo que a página real não mostraria.
-  const services: PublicService[] = toPublicServices(allServices);
+  const services: PublicService[] = toPublicServices(allServices, publicPlaces(locations, rules).map(p => p.id));
 
   const templateId = site ? getTemplateMeta(site.template_id).id : DEFAULT_TEMPLATE_ID;
 

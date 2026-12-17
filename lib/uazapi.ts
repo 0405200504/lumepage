@@ -58,6 +58,44 @@ export async function sendWhatsAppText(
 }
 
 /**
+ * Envia uma mensagem com botões de resposta (POST /send/menu, type "button").
+ * Cada opção vai no formato "texto|identificador"; o toque do cliente volta
+ * pelo webhook com o identificador em `buttonOrListid`.
+ *
+ * A própria documentação do servidor avisa que botões podem deixar de
+ * funcionar sem aviso: quem chama tem de ter um plano B (o lembrete cai para
+ * o texto com link). Retorna true só se o servidor aceitou o envio.
+ */
+export async function sendWhatsAppMenu(
+  baseUrl: string,
+  token: string,
+  phone: string,
+  menu: { text: string; choices: string[]; footerText?: string },
+): Promise<boolean> {
+  if (!baseUrl || !token || !menu.choices.length) return false;
+  try {
+    const res = await fetch(`${baseUrl}/send/menu`, {
+      method: 'POST',
+      headers: { token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        number: phone,
+        type: 'button',
+        text: menu.text,
+        choices: menu.choices,
+        ...(menu.footerText ? { footerText: menu.footerText } : {}),
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    // Sem o corpo no log: ele repete o identificador do botão.
+    if (!res.ok) console.error('[uazapi] sendMenu falhou:', res.status);
+    return res.ok;
+  } catch (e) {
+    console.error('[uazapi] Erro ao enviar botão:', e instanceof Error ? e.message : e);
+    return false;
+  }
+}
+
+/**
  * Envia um documento (ex.: PDF) via uazapi. A uazapi baixa o arquivo da URL
  * pública informada em `fileUrl` — a URL precisa estar acessível na internet.
  * Tenta POST /send/media (formato uazapiGO) e cai para /send/document.

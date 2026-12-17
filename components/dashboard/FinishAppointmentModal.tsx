@@ -7,6 +7,7 @@ import { PAYMENT_METHODS, paymentKey } from '@/lib/payment';
 import { closeComandaAction, reopenComandaAction } from '@/app/actions/comanda';
 import { resolveAppointmentServices, sumPriceCents, formatServiceNames } from '@/lib/appointments/services';
 import { brl } from '@/lib/format';
+import { isSellable } from '@/lib/products/stock';
 import { useToast } from '../ui/Toast';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -60,10 +61,11 @@ export const FinishAppointmentModal: React.FC<FinishAppointmentModalProps> = ({
   const [cart, setCart] = useState<Cart>({});
   const [busy, setBusy] = useState(false);
 
-  const sellsProducts = products.some(p => p.is_active);
+  const sellsProducts = products.some(isSellable);
   const apptServices = appointment ? resolveAppointmentServices(appointment, services) : [];
   const serviceLabel = formatServiceNames(apptServices) || appointment?.service?.name || 'Serviço';
-  const serviceCents = sumPriceCents(apptServices);
+  // O serviço entra pelo preço do local em que o atendimento foi marcado.
+  const serviceCents = sumPriceCents(apptServices, appointment?.location_id);
   const productsCents = takes ? cartTotalCents(cart) : 0;
   const units = takes ? cartUnits(cart) : 0;
 

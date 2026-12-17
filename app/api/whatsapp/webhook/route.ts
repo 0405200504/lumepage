@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { dbService } from '@/lib/supabase/db';
 import { rateLimit } from '@/lib/rate-limit';
 import { recordInboxEvent, type InboxWebhookBody } from '@/lib/whatsapp/inbox-ingest';
+import { handlePresenceButton } from '@/lib/appointments/presence-button';
 
 /**
  * Webhook da uazapi: guarda no nosso banco tudo o que passa pelo WhatsApp da
@@ -12,6 +13,10 @@ import { recordInboxEvent, type InboxWebhookBody } from '@/lib/whatsapp/inbox-in
  * A Lume NÃO responde clientes com IA: o robô de atendimento saiu do produto em
  * 10/12/2026. Confirmações e lembretes são as mensagens automáticas, que saem
  * pelo cron (/api/cron/reminders) e não passam por aqui.
+ *
+ * A única coisa que este webhook faz além de guardar: quando o cliente toca no
+ * botão "Confirmar presença" do lembrete (recepção com botão, opcional), marca
+ * o horário como confirmado pelo cliente. Texto digitado não confirma nada.
  */
 
 export const maxDuration = 60;
@@ -104,6 +109,12 @@ async function processMessage(professionalId: string, secret: string | null, bod
     // recibos de leitura e lotes de histórico.
     const inbox = await recordInboxEvent(professionalId, waSettings, body);
     if (inbox === 'done' || !body.message) return;
+
+    // Toque no botão "Confirmar presença" do lembrete. Mensagem comum passa direto.
+    const todayISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+    const pressed = await handlePresenceButton({ professionalId, settings: waSettings, message: body.message, todayISO })
+      .catch((e) => { console.warn('[Webhook] botão de presença falhou:', e instanceof Error ? e.message : e); return null; });
+    if (pressed && pressed.outcome !== 'none') console.log('[Webhook] botão de presença:', pressed.outcome);
 
     // Diagnóstico do suporte ("o webhook está chegando?"): registra a última
     // mensagem DEPOIS de validar o secret (escrita autenticada).

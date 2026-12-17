@@ -59,6 +59,8 @@ export function buildSaleRows(
   for (const item of items) {
     const product = byId.get(item.productId);
     if (!product) return { error: 'Um dos produtos não existe mais. Atualize a página e tente de novo.' };
+    // Material de uso (gel, cera, algodão…) não se vende: sai do estoque por baixa.
+    if (product.usage === 'supply') return { error: `${product.name} é material de uso e não está à venda.` };
     const quantity = Math.floor(Number(item.quantity));
     if (quantity < 1 || quantity > 999) return { error: `Quantidade inválida para ${product.name}.` };
     rows.push({
@@ -86,21 +88,55 @@ export const saleRowsTotalCents = (rows: Array<Pick<ProductSale, 'quantity' | 'u
 /**
  * Grava as vendas e baixa o estoque. A baixa vem depois da gravação: se ela
  * falhar, o faturamento continua certo e o estoque se corrige à mão.
+ *
+ * Cada baixa fica também na história do estoque (migração v59), ligada à
+ * venda, com a quantidade que SAIU DE FATO (vender com o estoque em zero não
+ * baixa nada). Sem a migração, a história é pulada e o resto segue igual.
  */
 export async function recordSales(professionalId: string, rows: NewProductSale[]): Promise<ProductSale[]> {
   if (!rows.length) return [];
   const sales = await dbService.createProductSales(rows);
-  for (const row of rows) {
-    if (row.product_id) await dbService.adjustProductStock(row.product_id, professionalId, -row.quantity).catch(() => {});
+  // Sem as linhas gravadas de volta não há como ligar a baixa à venda: só o saldo.
+  const lines: Array<NewProductSale & { id?: string }> = sales.length === rows.length ? sales : rows;
+  for (const line of lines) {
+    if (!line.product_id) continue;
+    const applied = await dbService.adjustProductStock(line.product_id, professionalId, -line.quantity).catch(() => 0);
+    if (applied && line.id) {
+      const move = {
+        professional_id: professionalId,
+        product_id: line.product_id,
+        kind: 'sale' as const,
+        quantity: applied,
+        unit_cost_cents: line.unit_cost_cents || null,
+        supplier_id: null,
+        supplier_name: null,
+        sale_id: line.id,
+        date: line.date,
+        notes: null,
+      };
+      // Uma segunda tentativa: sem esta linha, desfazer a venda não devolveria o estoque.
+      await dbService.createStockMove(move).catch(() => dbService.createStockMove(move)).catch(() => {});
+    }
   }
   return sales;
 }
 
-/** Desfaz vendas: saem do faturamento e as quantidades voltam para o estoque. */
+/**
+ * Desfaz vendas: saem do faturamento e as quantidades voltam para o estoque.
+ *
+ * Com a história do estoque, volta o que a venda tirou DE FATO: vendeu 3 com 1
+ * em estoque, volta 1; vendeu com o estoque zerado, não volta nada (antes
+ * voltavam as 3, e o estoque ganhava unidade que nunca existiu). Sem a
+ * história (migração v59 pendente), devolve a quantidade vendida, como sempre.
+ */
 export async function undoSales(professionalId: string, sales: ProductSale[]): Promise<void> {
   for (const sale of sales) {
+    const move = await dbService.getStockMoveBySale(sale.id, professionalId).catch(() => undefined);
+    // A saída do estoque some junto com a venda (ON DELETE CASCADE).
     await dbService.deleteProductSale(sale.id, professionalId);
-    if (sale.product_id) await dbService.adjustProductStock(sale.product_id, professionalId, sale.quantity).catch(() => {});
+    if (!sale.product_id) continue;
+    const back = move === undefined ? sale.quantity : move ? -move.quantity : 0;
+    if (back) await dbService.adjustProductStock(sale.product_id, professionalId, back).catch(() => {});
   }
 }
 

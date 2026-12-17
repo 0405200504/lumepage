@@ -12,7 +12,11 @@ export default async function DashboardServicesPage() {
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const services = await dbService.getServicesByProfessional(professionalId);
+  const [services, locations] = await Promise.all([
+    dbService.getServicesByProfessional(professionalId),
+    // Quem atende em vários lugares pode cobrar diferente em cada um.
+    dbService.getLocationsByProfessional(professionalId).catch(() => []),
+  ]);
 
-  return <ServicesList initialServices={services} professionalId={professionalId} />;
+  return <ServicesList initialServices={services} professionalId={professionalId} locations={locations} />;
 }

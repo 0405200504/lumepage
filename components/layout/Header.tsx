@@ -79,7 +79,7 @@ const ROUTE_META: Record<string, { title: string; subtitle?: string; crumb?: str
   },
   '/dashboard/products': {
     title: 'Produtos',
-    subtitle: 'O que você vende além do serviço. Cada venda entra no seu faturamento.',
+    subtitle: 'O que você vende e o material que você usa, com o estoque de cada um.',
     crumb: 'Seu negócio',
   },
   '/dashboard/site': { title: 'Minha Página', crumb: 'Seu negócio' },

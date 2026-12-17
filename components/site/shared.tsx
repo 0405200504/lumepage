@@ -10,6 +10,7 @@
 import React from 'react';
 import type { SiteConfig, SiteSectionId } from '@/types/site';
 import type { PublicPlace } from '@/lib/locations/places';
+import type { PublicService } from './types';
 
 // ============================================================================
 // Formatação
@@ -21,6 +22,25 @@ export function formatPrice(cents: number): string {
     currency: 'BRL',
     minimumFractionDigits: (cents % 100 === 0) ? 0 : 2,
   });
+}
+
+/**
+ * Preço de um serviço como a cliente lê. Quem cobra diferente em cada local
+ * mostra o menor valor, com "a partir de" na frente (o valor certo aparece no
+ * agendamento, quando ela escolhe onde). O "a partir de" vai em letra pequena
+ * e sem herdar caixa alta nem espaçamento do modelo, para caber em qualquer um.
+ */
+export function ServicePrice({ service }: { service: Pick<PublicService, 'priceCents' | 'priceFrom'> }) {
+  return (
+    <>
+      {service.priceFrom && (
+        <span style={{ fontSize: '0.62em', fontWeight: 500, opacity: 0.72, letterSpacing: 0, textTransform: 'none', whiteSpace: 'nowrap' }}>
+          a partir de{' '}
+        </span>
+      )}
+      {formatPrice(service.priceCents)}
+    </>
+  );
 }
 
 export function formatDuration(minutes: number): string {

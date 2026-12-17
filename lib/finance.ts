@@ -1,4 +1,5 @@
 import { Appointment, ProductSale, Service } from '@/types/database';
+import { priceAt } from '@/lib/locations/prices';
 
 /** Índice rápido de serviços por id (para resolver multi-serviço e custos). */
 export type ServicesById = Record<string, Service | undefined>;
@@ -15,6 +16,10 @@ export function indexServices(services: Service[]): ServicesById {
  * Considera multi-serviço: soma o preço de TODOS os serviços do agendamento
  * (`service_ids`), com fallbacks graciosos para o serviço primário embutido
  * (`service`) ou para o índice de serviços passado.
+ *
+ * Cada serviço entra pelo preço do LOCAL do atendimento (`location_id`): quem
+ * atende em vários lugares pode cobrar diferente em cada um. Sem local gravado
+ * ou sem preço próprio lá, vale o preço padrão (lib/locations/prices.ts).
  */
 export function appointmentRevenueCents(a: Appointment, byId?: ServicesById): number {
   const ids = a.service_ids && a.service_ids.length ? a.service_ids : (a.service_id ? [a.service_id] : []);
@@ -25,12 +30,21 @@ export function appointmentRevenueCents(a: Appointment, byId?: ServicesById): nu
     for (const id of ids) {
       // Preferimos o relacionamento embutido quando bate; senão o índice.
       const svc = (a.services?.find(s => s.id === id)) || byId?.[id] || (a.service?.id === id ? a.service : undefined);
-      if (svc) { sum += svc.price_cents; resolvedAny = true; }
+      if (svc) { sum += priceAt(svc, a.location_id); resolvedAny = true; }
     }
     if (resolvedAny) return sum;
   }
   // Fallback final: serviço primário embutido.
-  return a.service?.price_cents ?? byId?.[a.service_id]?.price_cents ?? 0;
+  const only = a.service ?? byId?.[a.service_id];
+  return only ? priceAt(only, a.location_id) : 0;
+}
+
+/**
+ * Receita de UM serviço dentro de um atendimento (para o ranking por serviço):
+ * o preço dele no local em que o atendimento aconteceu.
+ */
+export function serviceRevenueInAppointment(service: Service | undefined, a: Pick<Appointment, 'location_id'>): number {
+  return service ? priceAt(service, a.location_id) : 0;
 }
 
 /** Custo variável (insumos) de UM atendimento, somando `cost_cents` dos serviços.

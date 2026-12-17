@@ -1,5 +1,6 @@
 import { tool } from 'ai';
-import { isMultiPlace, publicPlaces, resolveLocation } from '@/lib/locations/places';
+import { activeLocations, isMultiPlace, publicPlaces, resolveLocation } from '@/lib/locations/places';
+import { ownPriceAt } from '@/lib/locations/prices';
 import { z } from 'zod';
 import { paidItems, paymentSummary, sanitizeFees } from '@/lib/payment';
 import { dbService } from '@/lib/supabase/db';
@@ -671,15 +672,25 @@ export function buildPanelTools({ professionalId, todayISO }: Ctx) {
 
     // ===== SERVIÇOS, DISPONIBILIDADE E BLOQUEIOS =====
     listServices: tool({
-      description: 'Serviços cadastrados: preço, duração, custo de insumos, se está ativo e se aparece para as clientes.',
+      description: 'Serviços cadastrados: preço, duração, custo de insumos, se está ativo e se aparece para as clientes. ' +
+        'Quem atende em mais de um lugar pode ter preço diferente em cada local: aí vem em precos_por_local (o campo preco é o padrão, que vale nos outros locais).',
       parameters: z.object({}),
       execute: async () => {
-        const svcs = await dbService.getServicesByProfessional(professionalId);
+        const [svcs, locations] = await Promise.all([
+          dbService.getServicesByProfessional(professionalId),
+          dbService.getLocationsByProfessional(professionalId).catch(() => []),
+        ]);
+        const places = isMultiPlace(locations) ? activeLocations(locations) : [];
+        const porLocal = (s: typeof svcs[number]) => {
+          const own = places.filter(p => ownPriceAt(s, p.id) !== null);
+          return own.length ? Object.fromEntries(own.map(p => [p.name, reais(ownPriceAt(s, p.id) as number)])) : null;
+        };
         return svcs.map(s => compact({
           id: s.id,
           nome: s.name,
           duracao_min: s.duration_minutes,
           preco: reais(s.price_cents),
+          precos_por_local: porLocal(s),
           custo_insumos: s.cost_cents ? reais(s.cost_cents) : null,
           ativo: s.is_active,
           aparece_para_clientes: s.client_visible,

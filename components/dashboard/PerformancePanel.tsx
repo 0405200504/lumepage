@@ -6,6 +6,7 @@ import {
   TrendingUp, CalendarCheck, CalendarX, UserX, Wallet, Ticket, Crown, Star, Clock,
 } from 'lucide-react';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { priceAt } from '@/lib/locations/prices';
 import { IndexGrid } from '@/components/ui/IndexGrid';
 
 interface PerformancePanelProps {
@@ -54,8 +55,10 @@ export const PerformancePanel: React.FC<PerformancePanelProps> = ({ appointments
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
 
-  const priceOf = (a: Appointment) =>
-    a.service?.price_cents ?? services.find(s => s.id === a.service_id)?.price_cents ?? 0;
+  const priceOf = (a: Appointment) => {
+    const svc = a.service ?? services.find(s => s.id === a.service_id);
+    return svc ? priceAt(svc, a.location_id) : 0;
+  };
 
   const { start, end } = rangeFor(period, customStart, customEnd);
 
