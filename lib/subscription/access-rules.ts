@@ -45,7 +45,13 @@ const passou = (iso: string | null | undefined, now: Date) =>
  * Ordem: decisão do admin (vale para qualquer conta, inclusive legada) →
  * conta legada passa → assinatura encerrada → prazo vencido.
  *
- *  - trialing: vence em trial_ends_at.
+ *  - trialing: vence no prazo que o admin gravou (subscription_ends_at) ou,
+ *              sem ele, no fim do teste (trial_ends_at). É o mesmo prazo que o
+ *              admin mostra (lib/admin/account-state.ts): antes, liberar uma
+ *              conta em teste pelo admin gravava o vencimento novo, o admin
+ *              mostrava "liberada", e o paywall seguia olhando só o fim do
+ *              teste — a conta continuava bloqueada (Rafael, 18/12/2026).
+ *              A Hubla nunca grava vencimento em conta que está em teste.
  *  - active:   vence só se o admin/webhook gravou subscription_ends_at
  *              (ativa "sem vencimento" é acesso cheio, como sempre foi).
  *  - past_due: a Hubla não conseguiu cobrar. O acesso segue até o vencimento
@@ -63,7 +69,9 @@ export function accessBlockFor(prof: AccessInput, now: Date = new Date()): Acces
 
   const s = prof.subscription_status;
   if (s === 'canceled') return 'subscription_ended';
-  if (s === 'trialing') return passou(prof.trial_ends_at, now) ? 'trial_ended' : null;
+  if (s === 'trialing') {
+    return passou(prof.subscription_ends_at || prof.trial_ends_at, now) ? 'trial_ended' : null;
+  }
   if (s === 'active') return passou(prof.subscription_ends_at, now) ? 'plan_expired' : null;
   if (s === 'past_due') {
     return passou(prof.subscription_ends_at || prof.trial_ends_at, now) ? 'plan_expired' : null;
