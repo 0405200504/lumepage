@@ -6,6 +6,7 @@ import { isDemo } from '@/lib/demo';
 import { dbService } from '@/lib/supabase/db';
 import { confirmPresenceByClient, markArrival, markClientConfirmed, requestRescheduleByClient } from '@/lib/appointments/reception';
 import { bookingPageUrl, readPresenceToken } from '@/lib/appointments/presence-token';
+import { rotateDeskAccess, setDeskAccess, setDeskArrival } from '@/lib/reception/desk';
 
 /** Hoje em São Paulo — o servidor roda em UTC. */
 const todayInSaoPaulo = () =>
@@ -113,5 +114,61 @@ export async function requestRescheduleAction(token: string) {
     return { success: true as const, state: 'rescheduled' as const, bookingUrl };
   } catch {
     return failed;
+  }
+}
+
+/* ── Configurações → Recepção (salvam na hora, sem o "Salvar" do formulário) ── */
+
+/** Liga ou desliga o botão "Chegou" (desligar fecha junto a tela da recepção). */
+export async function setReceptionArrivalAction(professionalId: string, enabled: boolean) {
+  try {
+    const on = enabled === true;
+    if (isDemo(professionalId)) return { success: true as const, enabled: on };
+    if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
+
+    const res = await setDeskArrival(professionalId, on);
+    if (res.success) {
+      revalidateReception();
+      revalidatePath('/dashboard/settings');
+    }
+    return res;
+  } catch (e: unknown) {
+    return { success: false as const, error: e instanceof Error ? e.message : 'Erro ao salvar.' };
+  }
+}
+
+/**
+ * Liga ou desliga o link da tela da recepção (/recepcao/<token>): a agenda do
+ * dia, sem valores e sem o resto da conta. Devolve o link para copiar.
+ */
+export async function setReceptionAccessAction(professionalId: string, enabled: boolean) {
+  try {
+    const on = enabled === true;
+    // Demonstração: a chave liga na tela, mas não existe link (nada é gravado).
+    if (isDemo(professionalId)) return { success: true as const, enabled: on, url: null };
+    if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
+
+    const res = await setDeskAccess(professionalId, on);
+    if (res.success) {
+      revalidateReception();
+      revalidatePath('/dashboard/settings');
+    }
+    return res;
+  } catch (e: unknown) {
+    return { success: false as const, error: e instanceof Error ? e.message : 'Erro ao salvar.' };
+  }
+}
+
+/** Troca o link da recepção: o antigo para de funcionar na hora, em todo aparelho. */
+export async function rotateReceptionAccessAction(professionalId: string) {
+  try {
+    if (isDemo(professionalId)) return { success: true as const, enabled: true, url: null };
+    if (!await authorizeProfessional(professionalId)) return { success: false as const, error: 'Não autorizado.' };
+
+    const res = await rotateDeskAccess(professionalId);
+    if (res.success) revalidatePath('/dashboard/settings');
+    return res;
+  } catch (e: unknown) {
+    return { success: false as const, error: e instanceof Error ? e.message : 'Erro ao trocar o link.' };
   }
 }

@@ -51,8 +51,10 @@ interface AgendaCalendarProps {
   products?: Product[];
   /** Dia em que a agenda abre (YYYY-MM-DD). Sem ele, hoje. */
   initialDate?: string;
-  /** Recepção ligada (Configurações): mostra "Cliente confirmou" e "Chegou" e os botões de marcar. */
+  /** Mostra as marcas da recepção ("Cliente confirmou", "Chegou") e o botão de marcar a resposta do cliente. */
   receptionEnabled?: boolean;
+  /** Botão "Chegou" (Configurações → Recepção). Sem ele, vale `receptionEnabled`. */
+  arrivalEnabled?: boolean;
   /** Recepção: link de confirmação de cada horário, para ir junto no lembrete. */
   presenceLinks?: Record<string, string>;
 }
@@ -64,6 +66,8 @@ interface DayReception {
   onArrived: (a: Appointment, arrived: boolean) => void;
   onClientConfirmed: (a: Appointment, confirmed: boolean) => void;
   linkOf: (a: Appointment) => string | undefined;
+  /** O botão "Chegou" está ligado nesta conta. */
+  arrival: boolean;
 }
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -91,7 +95,7 @@ const apptDragStart = (e: React.DragEvent, apptId: string) => {
 };
 
 export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
-  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], initialDate, receptionEnabled = false, presenceLinks,
+  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], initialDate, receptionEnabled = false, arrivalEnabled, presenceLinks,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -118,8 +122,10 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
     onChanged: (id, patch) => setAppts(list => list.map(x => (x.id === id ? { ...x, ...patch } : x))),
   });
   const todayISO = isoOf(today);
+  const arrivalOn = arrivalEnabled ?? receptionEnabled;
   const dayReception: DayReception | undefined = receptionEnabled ? {
     todayISO,
+    arrival: arrivalOn,
     busyId: reception.busyId,
     onArrived: (a, v) => { void reception.setArrived(a, v); },
     onClientConfirmed: (a, v) => { void reception.setClientConfirmed(a, v); },
@@ -507,7 +513,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
               const m = statusMeta(st);
               return <StatusLabel key={st} tone={m.tone}>{m.label}</StatusLabel>;
             })}
-            {receptionEnabled && <StatusLabel tone="signal">Chegou</StatusLabel>}
+            {arrivalOn && <StatusLabel tone="signal">Chegou</StatusLabel>}
             {/* "Livre" entra na legenda porque o tracejado agora SIGNIFICA algo
                 na grade — e um código só é código quando está explicado. */}
             <span className="inline-flex items-center gap-1.5">
@@ -1841,7 +1847,7 @@ const DayDetail: React.FC<{
                       >
                         <UserCheck className="h-4 w-4" aria-hidden /> Cliente confirmou
                       </button>
-                      {(a.arrived_at || canMarkArrival(a, reception.todayISO)) && (
+                      {reception.arrival && (a.arrived_at || canMarkArrival(a, reception.todayISO)) && (
                         <button
                           type="button"
                           aria-pressed={!!a.arrived_at}

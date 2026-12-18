@@ -13,6 +13,8 @@ import { BookingAppearance } from './BookingAppearance';
 import { parseHex, BOOKING_DEFAULT_COLOR } from '@/lib/booking/color';
 import { normalizeBookingFont } from '@/lib/booking/fonts';
 import { formatDateTimeBR } from '@/lib/format';
+import { ReceptionSettingsCard } from './ReceptionSettingsCard';
+import { presenceAskMode, receptionFlags } from '@/lib/appointments/reception-settings';
 
 interface SettingsFormProps {
   professional: Professional;
@@ -20,6 +22,8 @@ interface SettingsFormProps {
   googleConnection?: GoogleCalendarConnection | null;
   /** Resultado do OAuth do Google (?google=... no retorno do callback). */
   googleStatus?: string | null;
+  /** Link da tela só da recepção (montado no servidor: depende do segredo). */
+  receptionAccess?: { enabled: boolean; url: string | null };
 }
 
 /** Recado para cada retorno possível da conexão com o Google. */
@@ -36,6 +40,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
   settings,
   googleConnection,
   googleStatus,
+  receptionAccess,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -110,12 +115,10 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
     'Para confirmar seu horário, é necessário um sinal de 50% via Pix. Envie o comprovante pelo WhatsApp após agendar. 💛'
   );
 
-  // Recepção (opcional): confirmação do cliente e aviso de chegada
-  const [receptionEnabled, setReceptionEnabled] = useState(settings?.reception_enabled ?? false);
-  // Dentro da recepção: o lembrete automático da véspera leva um botão de confirmar.
-  const [receptionButton, setReceptionButton] = useState(settings?.reception_button ?? false);
-  // Reagendar pelo lembrete: quem liga a recepção já vê marcado (só `false` desliga).
-  const [receptionReschedule, setReceptionReschedule] = useState(settings?.reception_reschedule !== false);
+  // Recepção: o bloco dela (ReceptionSettingsCard) salva na hora, fora deste
+  // formulário. O pedido de confirmação de presença mora em Mensagens
+  // automáticas. Por isso nenhuma chave `reception_*` vai no "Salvar" daqui —
+  // esta tela aberta há tempo não desfaz o que foi ajustado lá.
 
   // Mantém os valores atuais do BD para não sobrescrever ao salvar as outras abas
   const whatsappConfirmation = settings?.whatsapp_confirmation_message ||
@@ -163,9 +166,6 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         requires_deposit: requiresDeposit,
         deposit_instructions: depositInstructions,
         booking_font: bookingFont,
-        reception_enabled: receptionEnabled,
-        reception_button: receptionButton,
-        reception_reschedule: receptionReschedule,
       });
 
       if (pRes.success && sRes.success) {
@@ -573,77 +573,13 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
               )}
             </div>
 
-            {/* Recepção (opcional): confirmação do cliente e aviso de chegada */}
-            <div className="border-t border-n-200 pt-5 space-y-3">
-              <div className="flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  id="receptionEnabled"
-                  checked={receptionEnabled}
-                  onChange={(e) => setReceptionEnabled(e.target.checked)}
-                  className="h-4.5 w-4.5 mt-0.5 rounded-sm border-n-200 text-wine-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 cursor-pointer"
-                />
-                <label htmlFor="receptionEnabled" className="cursor-pointer">
-                  <span className="text-caption font-bold text-n-700 block">Usar a recepção: confirmação e chegada do cliente</span>
-                  <span className="text-caption text-n-600">Para quem tem recepcionista ou quer acompanhar quem confirmou. Desligado, nada muda na sua agenda.</span>
-                </label>
-              </div>
-
-              {receptionEnabled && (
-                <ul className="ml-7 space-y-1.5 text-caption text-n-600 list-disc pl-4">
-                  <li>O lembrete da véspera e o botão &quot;Enviar lembrete&quot; levam um link para o cliente confirmar a presença. Quando ele confirma, o horário aparece como &quot;Cliente confirmou&quot;.</li>
-                  <li>Na Agenda e em Agendamentos aparece o botão &quot;Chegou&quot;. Ao marcar, o seu celular recebe o aviso de que o cliente está esperando.</li>
-                  <li>O aviso chega nos aparelhos com as notificações do Lume ativadas.</li>
-                </ul>
-              )}
-
-              {receptionEnabled && (
-                <div className="ml-7 flex items-start gap-2.5 rounded-xl bg-surface-2/70 p-3.5">
-                  <input
-                    type="checkbox"
-                    id="receptionButton"
-                    checked={receptionButton}
-                    onChange={(e) => setReceptionButton(e.target.checked)}
-                    className="h-4.5 w-4.5 mt-0.5 rounded-sm border-n-200 text-wine-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 cursor-pointer"
-                  />
-                  <label htmlFor="receptionButton" className="cursor-pointer">
-                    <span className="text-caption font-bold text-n-700 block">Mandar um botão de confirmar no WhatsApp</span>
-                    <span className="text-caption text-n-600 block">
-                      No lembrete automático de 1 dia antes, o cliente toca em &quot;Confirmar presença&quot; na própria conversa e o horário já aparece como &quot;Cliente confirmou&quot;, sem abrir página nenhuma.
-                    </span>
-                    {receptionReschedule && (
-                      <span className="text-caption text-n-600 block mt-1">
-                        Com o reagendar ligado (logo abaixo), a mensagem leva dois botões: &quot;Confirmar presença&quot; e &quot;Reagendar&quot;.
-                      </span>
-                    )}
-                    <span className="text-caption text-n-500 block mt-1">
-                      O link continua na mensagem, para o celular em que o botão não aparecer. Vale para o lembrete automático, com o WhatsApp conectado; o botão &quot;Enviar lembrete&quot; continua levando o link.
-                    </span>
-                  </label>
-                </div>
-              )}
-
-              {receptionEnabled && (
-                <div className="ml-7 flex items-start gap-2.5 rounded-xl bg-surface-2/70 p-3.5">
-                  <input
-                    type="checkbox"
-                    id="receptionReschedule"
-                    checked={receptionReschedule}
-                    onChange={(e) => setReceptionReschedule(e.target.checked)}
-                    className="h-4.5 w-4.5 mt-0.5 rounded-sm border-n-200 text-wine-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 cursor-pointer"
-                  />
-                  <label htmlFor="receptionReschedule" className="cursor-pointer">
-                    <span className="text-caption font-bold text-n-700 block">Deixar o cliente reagendar pelo lembrete</span>
-                    <span className="text-caption text-n-600 block">
-                      Quem não puder vir toca em &quot;Reagendar&quot;: o horário dele é cancelado na hora, ele recebe o link da sua agenda para escolher outro e o seu celular recebe o aviso.
-                    </span>
-                    <span className="text-caption text-n-500 block mt-1">
-                      Aparece na página do link e, com o botão do WhatsApp ligado, também na conversa. Desligado, quem quiser remarcar fala com você pelo WhatsApp.
-                    </span>
-                  </label>
-                </div>
-              )}
-            </div>
+            {/* Recepção (opcional): o botão "Chegou" e a tela só da recepção */}
+            <ReceptionSettingsCard
+              professionalId={professional.id}
+              initialArrival={receptionFlags(settings).arrival}
+              initialAccess={receptionAccess ?? { enabled: false, url: null }}
+              askMode={presenceAskMode(settings)}
+            />
           </div>
         )}
 

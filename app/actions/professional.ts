@@ -102,9 +102,15 @@ export async function updateSettingsAction(professionalId: string, data: Partial
     if ('reception_enabled' in clean) clean.reception_enabled = clean.reception_enabled === true;
     if ('reception_button' in clean) clean.reception_button = clean.reception_button === true;
     if ('reception_reschedule' in clean) clean.reception_reschedule = clean.reception_reschedule === true;
+    // O "Chegou" e o link da tela da recepção têm ações próprias (app/actions/reception.ts):
+    // por este formulário eles não mudam, venha o que vier no pedido.
+    const safe: Partial<Setting> = { ...clean };
+    delete safe.reception_arrival;
+    delete safe.reception_access;
+    delete safe.reception_access_version;
 
     const result = await dbService.upsertSettings({
-      ...clean,
+      ...safe,
       professional_id: professionalId
     });
 

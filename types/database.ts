@@ -253,7 +253,11 @@ export interface Setting {
   public_slots_limit?: number; // 0/undefined = mostrar todos; N = mostrar até N horários por dia na página pública (requer migração v7)
   /** Taxas da maquininha em %, por forma de pagamento (lib/payment.ts) — requer migração v54. */
   payment_fees?: { pix?: number; debito?: number; credito?: number; parcelado?: number } | null;
-  /** Recepção: confirmação do cliente e aviso de chegada (migração v58). Desligada por padrão. */
+  /**
+   * Pedir a confirmação de presença no lembrete — link ou botões (migração v58). Desligado por padrão.
+   * O nome ficou da época em que a mesma chave também ligava o "Chegou"; desde a v63 o "Chegou" é
+   * `reception_arrival`. Ajustado em Mensagens automáticas, no lembrete do dia anterior.
+   */
   reception_enabled?: boolean;
   /** Recepção: o lembrete automático da véspera leva um botão "Confirmar presença" (migração v61). Desligado por padrão. */
   reception_button?: boolean;
@@ -263,6 +267,15 @@ export interface Setting {
    * recepção ligada; quem liga a recepção já vê a opção marcada (`false` = desligou).
    */
   reception_reschedule?: boolean;
+  /**
+   * Recepção: o botão "Chegou" no painel e na tela da recepção (migração v63). Desligado por padrão.
+   * Antes da v63 era a própria `reception_enabled` que ligava isso — ver lib/appointments/reception-settings.ts.
+   */
+  reception_arrival?: boolean;
+  /** Recepção: o link da tela só da recepção está valendo (migração v63). Desligado por padrão. */
+  reception_access?: boolean;
+  /** Recepção: versão do link. "Trocar o link" soma 1 e o link antigo para de valer (migração v63). */
+  reception_access_version?: number;
   created_at: string;
   updated_at: string;
 }

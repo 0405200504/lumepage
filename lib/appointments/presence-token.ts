@@ -31,12 +31,12 @@ function sign(appointmentId: string, key: string): string {
 }
 
 /** id → pedaço do link. UUID vai nos 16 bytes dele ("u…", 23 letras); o resto, em texto ("s…"). */
-function packId(id: string): string {
+export function packId(id: string): string {
   if (UUID.test(id)) return `u${Buffer.from(id.replace(/-/g, ''), 'hex').toString('base64url')}`;
   return `s${Buffer.from(id, 'utf8').toString('base64url')}`;
 }
 
-function unpackId(part: string): string | null {
+export function unpackId(part: string): string | null {
   const body = part.slice(1);
   if (!body) return null;
   try {

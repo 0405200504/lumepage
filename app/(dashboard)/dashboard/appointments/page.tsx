@@ -3,6 +3,7 @@ import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { AppointmentsList } from '@/components/dashboard/AppointmentsList';
 import { presenceLinksFor } from '@/lib/appointments/presence-token';
+import { receptionFlags } from '@/lib/appointments/reception-settings';
 import { isMultiPlace } from '@/lib/locations/places';
 
 /** Hoje em São Paulo — o servidor roda em UTC. */
@@ -38,8 +39,8 @@ export default async function DashboardAppointmentsPage() {
       ])
     : [[], []];
 
-  // Recepção ligada: o lembrete de cada horário leva o link para o cliente confirmar.
-  const presenceLinks = settings?.reception_enabled
+  // Lembrete que pede a confirmação de presença: o de cada horário leva o link.
+  const presenceLinks = receptionFlags(settings).ask
     ? presenceLinksFor(appointments, todayInSaoPaulo())
     : undefined;
 

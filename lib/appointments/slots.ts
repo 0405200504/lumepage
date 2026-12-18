@@ -27,6 +27,17 @@ export interface TimeSlot {
   isAvailable: boolean;
 }
 
+/** Ajustes para quem marca por dentro (a tela da recepção). Sem eles, nada muda. */
+export interface SlotOptions {
+  /**
+   * Quem marca é a equipe, não o cliente: a antecedência mínima da página
+   * pública não se aplica. Quem chama tira da lista os horários que já passaram.
+   */
+  ignoreNotice?: boolean;
+  /** Remarcação: o próprio agendamento não conta como horário ocupado. */
+  ignoreAppointmentId?: string;
+}
+
 /**
  * Calcula os horários livres de um profissional em um dia específico.
  * @param professionalId ID do profissional
@@ -36,7 +47,8 @@ export interface TimeSlot {
 export async function getAvailableSlots(
   professionalId: string,
   dateStr: string,
-  durationMinutes: number
+  durationMinutes: number,
+  opts: SlotOptions = {},
 ): Promise<TimeSlot[]> {
   try {
     // Horário que vale NESTA data: o dia extra, se houver; senão a regra da semana.
@@ -52,9 +64,12 @@ export async function getAvailableSlots(
     const dayBlocks = timeBlocks.filter(b => b.date === dateStr);
 
     // Agendamentos do dia (filtro por data no banco — sem cancelados/lixeira).
-    const dayAppointments = await dbService.getAppointmentsByProfessionalAndDate(professionalId, dateStr);
+    const allOfTheDay = await dbService.getAppointmentsByProfessionalAndDate(professionalId, dateStr);
+    const dayAppointments = opts.ignoreAppointmentId
+      ? allOfTheDay.filter(a => a.id !== opts.ignoreAppointmentId)
+      : allOfTheDay;
 
-    return computeDaySlots(dateStr, durationMinutes, rule, settings, dayBlocks, dayAppointments);
+    return computeDaySlots(dateStr, durationMinutes, rule, settings, dayBlocks, dayAppointments, opts.ignoreNotice === true);
   } catch (e) {
     console.error('Erro ao calcular slots disponíveis:', e);
     return [];
@@ -73,6 +88,7 @@ function computeDaySlots(
   settings: Setting | null,
   dayBlocks: TimeBlock[],
   dayAppointments: Appointment[],
+  ignoreNotice = false,
 ): TimeSlot[] {
   try {
     const minNoticeHours = settings?.min_notice_hours ?? 3;
@@ -96,7 +112,7 @@ function computeDaySlots(
     const todayStr = now.toISOString().split('T')[0];
     let minAllowedMinutes = 0;
 
-    if (dateStr === todayStr) {
+    if (dateStr === todayStr && !ignoreNotice) {
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
       minAllowedMinutes = currentMinutes + (minNoticeHours * 60);
     }

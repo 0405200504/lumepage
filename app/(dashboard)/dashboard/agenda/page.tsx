@@ -3,6 +3,7 @@ import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { AgendaCalendar } from '@/components/dashboard/AgendaCalendar';
 import { presenceLinksFor } from '@/lib/appointments/presence-token';
+import { receptionFlags } from '@/lib/appointments/reception-settings';
 
 /** Hoje em São Paulo — o servidor roda em UTC. */
 const todayInSaoPaulo = () =>
@@ -34,10 +35,12 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     dbService.getProductsByProfessional(professionalId).catch(() => []),
   ]);
 
-  // Recepção (opcional): rótulos "Cliente confirmou" e "Chegou", os botões de
-  // marcar e o link de confirmação que vai junto no lembrete.
-  const receptionEnabled = !!settings?.reception_enabled;
-  const presenceLinks = receptionEnabled ? presenceLinksFor(appointments, todayInSaoPaulo()) : undefined;
+  // Duas chaves opcionais (lib/appointments/reception-settings.ts): o pedido de
+  // confirmação no lembrete — que traz o rótulo "Cliente confirmou" e o link no
+  // "Enviar lembrete" — e o botão "Chegou".
+  const reception = receptionFlags(settings);
+  const receptionEnabled = reception.marks;
+  const presenceLinks = reception.ask ? presenceLinksFor(appointments, todayInSaoPaulo()) : undefined;
 
   return (
     <AgendaCalendar
@@ -55,6 +58,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       locations={locations}
       products={products}
       receptionEnabled={receptionEnabled}
+      arrivalEnabled={reception.arrival}
       presenceLinks={presenceLinks}
     />
   );
