@@ -82,6 +82,34 @@ export function presenceUrl(appointmentId: string): string | null {
   return token ? `${appUrl()}${presencePath(token)}` : null;
 }
 
+/** A assinatura tem sempre este tamanho (16 bytes em base64url, sem preenchimento). */
+const SIGN_LENGTH = 22;
+
+/**
+ * O mesmo token, na forma que vai DENTRO de um botão do WhatsApp: sem o ponto
+ * que separa o id da assinatura. Sobra só letra, número, "-" e "_" (ver o
+ * comentário de PRESENCE_BUTTON_PREFIX). A assinatura é sempre o final.
+ */
+export function presenceButtonToken(appointmentId: string): string | null {
+  const token = presenceToken(appointmentId);
+  if (!token) return null;
+  const dot = token.lastIndexOf('.');
+  return token.slice(0, dot) + token.slice(dot + 1);
+}
+
+/** Lê o token que voltou num toque de botão. `null` se a assinatura não bate. */
+export function readPresenceButtonToken(buttonToken: string | null | undefined): string | null {
+  if (!buttonToken || buttonToken.length <= SIGN_LENGTH + 1 || buttonToken.length > 200) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(buttonToken)) return null;
+  return readPresenceToken(`${buttonToken.slice(0, -SIGN_LENGTH)}.${buttonToken.slice(-SIGN_LENGTH)}`);
+}
+
+/** A agenda pública da conta: é o link que vai para quem pede para reagendar. */
+export function bookingPageUrl(slug?: string | null): string | null {
+  const clean = (slug || '').trim();
+  return clean ? `${appUrl()}/agendar/${clean}` : null;
+}
+
 /**
  * Os links de confirmação dos horários que ainda podem levá-lo no lembrete
  * (confirmados, de hoje em diante, sem resposta do cliente). É o que as telas

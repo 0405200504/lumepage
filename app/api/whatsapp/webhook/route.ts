@@ -4,6 +4,7 @@ import { dbService } from '@/lib/supabase/db';
 import { rateLimit } from '@/lib/rate-limit';
 import { recordInboxEvent, type InboxWebhookBody } from '@/lib/whatsapp/inbox-ingest';
 import { handlePresenceButton } from '@/lib/appointments/presence-button';
+import { bookingPageUrl } from '@/lib/appointments/presence-token';
 
 /**
  * Webhook da uazapi: guarda no nosso banco tudo o que passa pelo WhatsApp da
@@ -110,11 +111,23 @@ async function processMessage(professionalId: string, secret: string | null, bod
     const inbox = await recordInboxEvent(professionalId, waSettings, body);
     if (inbox === 'done' || !body.message) return;
 
-    // Toque no botão "Confirmar presença" do lembrete. Mensagem comum passa direto.
+    // Toque num botão do lembrete ("Confirmar presença" ou "Reagendar"). Mensagem comum passa direto.
     const todayISO = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-    const pressed = await handlePresenceButton({ professionalId, settings: waSettings, message: body.message, todayISO })
-      .catch((e) => { console.warn('[Webhook] botão de presença falhou:', e instanceof Error ? e.message : e); return null; });
-    if (pressed && pressed.outcome !== 'none') console.log('[Webhook] botão de presença:', pressed.outcome);
+    const pressed = await handlePresenceButton({
+      professionalId, settings: waSettings, message: body.message, todayISO,
+      // Só é lido quando o toque é em "Reagendar": a conta deixa? e qual é a agenda dela?
+      reschedule: async () => {
+        const [settings, professional] = await Promise.all([
+          dbService.getSettingsByProfessional(professionalId),
+          dbService.getProfessionalById(professionalId),
+        ]);
+        return {
+          on: !!settings?.reception_enabled && settings.reception_reschedule !== false,
+          bookingUrl: bookingPageUrl(professional?.slug),
+        };
+      },
+    }).catch((e) => { console.warn('[Webhook] botão do lembrete falhou:', e instanceof Error ? e.message : e); return null; });
+    if (pressed && pressed.outcome !== 'none') console.log('[Webhook] botão do lembrete:', pressed.outcome);
 
     // Diagnóstico do suporte ("o webhook está chegando?"): registra a última
     // mensagem DEPOIS de validar o secret (escrita autenticada).

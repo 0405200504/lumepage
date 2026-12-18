@@ -34,32 +34,51 @@ export function wantsPresenceLink(
     && !appt.arrived_at;
 }
 
-/* ── Botão "Confirmar presença" na conversa (opcional dentro da recepção — migração v61) ── */
+/* ── Botões na conversa (opcionais dentro da recepção — migrações v61 e v62) ── */
 
-/** O que vai escrito no botão. O WhatsApp corta o texto de botão em 20 letras. */
+/** O que vai escrito em cada botão. O WhatsApp corta o texto de botão em 20 letras. */
 export const PRESENCE_BUTTON_LABEL = 'Confirmar presença';
+export const RESCHEDULE_BUTTON_LABEL = 'Reagendar';
 
-/** Começo do identificador do botão. O resto é o mesmo token assinado do link. */
-export const PRESENCE_BUTTON_PREFIX = 'lume-presenca:';
+/**
+ * Começo do identificador de cada botão. O resto é o token assinado do horário
+ * na forma de botão (presence-token → presenceButtonToken): só letras, números,
+ * "-" e "_". Sem ponto nem dois-pontos de propósito — o servidor de envio usa
+ * "copy:", "call:" e "url:" para outros tipos de botão, e foi um identificador
+ * só com letras e hífen que voltou inteiro no teste em aparelho de verdade
+ * (17/12/2026).
+ */
+export const PRESENCE_BUTTON_PREFIX = 'lume-presenca-';
+export const RESCHEDULE_BUTTON_PREFIX = 'lume-reagendar-';
 
-/** As duas linhas que o lembrete ganha quando sai com botão. */
+/** As duas linhas que o lembrete ganha quando sai com um botão… */
 export const PRESENCE_BUTTON_LINE = 'Toque no botão abaixo para confirmar sua presença.';
 export const PRESENCE_BUTTON_FALLBACK = 'Se o botão não aparecer, confirme por aqui:';
+/** …e quando sai com os dois ("Confirmar presença" e "Reagendar"). */
+export const PRESENCE_BUTTONS_LINE = 'Toque em um dos botões abaixo para confirmar sua presença ou reagendar.';
+export const PRESENCE_BUTTONS_FALLBACK = 'Se os botões não aparecerem, use este link:';
 
 /**
  * O lembrete que sai COM botão. O link continua na mensagem de propósito: o
  * WhatsApp não mostra botão em todo aparelho, e o servidor de envio avisa que
  * o recurso pode parar sem aviso. Sem link, a mensagem volta igual.
+ * `reschedule` = a mensagem leva também o botão "Reagendar".
  */
-export function withPresenceButton(message: string, url?: string | null): string {
+export function withPresenceButton(message: string, url?: string | null, opts: { reschedule?: boolean } = {}): string {
   const link = (url || '').trim();
   if (!link) return message;
-  return `${(message || '').trimEnd()}\n\n${PRESENCE_BUTTON_LINE}\n${PRESENCE_BUTTON_FALLBACK} ${link}`;
+  const [line, fallback] = opts.reschedule
+    ? [PRESENCE_BUTTONS_LINE, PRESENCE_BUTTONS_FALLBACK]
+    : [PRESENCE_BUTTON_LINE, PRESENCE_BUTTON_FALLBACK];
+  return `${(message || '').trimEnd()}\n\n${line}\n${fallback} ${link}`;
 }
 
-/** O botão no formato do servidor de envio: "texto|identificador". */
-export function presenceButtonChoice(token: string): string {
-  return `${PRESENCE_BUTTON_LABEL}|${PRESENCE_BUTTON_PREFIX}${token}`;
+/** Os botões no formato do servidor de envio: "texto|identificador". */
+export function presenceButtonChoice(buttonToken: string): string {
+  return `${PRESENCE_BUTTON_LABEL}|${PRESENCE_BUTTON_PREFIX}${buttonToken}`;
+}
+export function rescheduleButtonChoice(buttonToken: string): string {
+  return `${RESCHEDULE_BUTTON_LABEL}|${RESCHEDULE_BUTTON_PREFIX}${buttonToken}`;
 }
 
 /** Acha uma chave sem depender de maiúsculas (cada versão do servidor escreve de um jeito). */

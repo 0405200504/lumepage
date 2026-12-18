@@ -3,8 +3,9 @@
 import { revalidatePath } from 'next/cache';
 import { authorizeProfessional } from '@/lib/auth/authorize-professional';
 import { isDemo } from '@/lib/demo';
-import { confirmPresenceByClient, markArrival, markClientConfirmed } from '@/lib/appointments/reception';
-import { readPresenceToken } from '@/lib/appointments/presence-token';
+import { dbService } from '@/lib/supabase/db';
+import { confirmPresenceByClient, markArrival, markClientConfirmed, requestRescheduleByClient } from '@/lib/appointments/reception';
+import { bookingPageUrl, readPresenceToken } from '@/lib/appointments/presence-token';
 
 /** Hoje em São Paulo — o servidor roda em UTC. */
 const todayInSaoPaulo = () =>
@@ -72,5 +73,45 @@ export async function confirmPresenceAction(token: string) {
     return res;
   } catch {
     return { success: false as const, state: 'error' as const, error: 'Não foi possível confirmar agora. Tente de novo em instantes.' };
+  }
+}
+
+/**
+ * Página pública /presenca/<token>: o cliente pede para reagendar. O horário é
+ * cancelado na hora (a vaga volta para a agenda), o celular da profissional
+ * recebe o aviso e a página mostra o link da agenda para ele escolher outro.
+ *
+ * Sem sessão — quem autoriza é a assinatura do link. Só vale se a conta deixa
+ * reagendar pelo lembrete (recepção ligada + settings.reception_reschedule).
+ * Como a confirmação, só grava num toque: abrir o link não cancela nada.
+ */
+export async function requestRescheduleAction(token: string) {
+  const failed = { success: false as const, state: 'error' as const, error: 'Não foi possível reagendar agora. Tente de novo em instantes.' };
+  try {
+    const appointmentId = readPresenceToken(typeof token === 'string' ? token : null);
+    if (!appointmentId) {
+      return { success: false as const, state: 'inactive' as const, error: 'Este link não é válido.' };
+    }
+    const appt = await dbService.getAppointmentById(appointmentId);
+    if (!appt) return { success: false as const, state: 'inactive' as const, error: 'Este horário não está mais ativo.' };
+
+    const [settings, professional] = await Promise.all([
+      dbService.getSettingsByProfessional(appt.professional_id),
+      appt.professional ?? dbService.getProfessionalById(appt.professional_id),
+    ]);
+    if (!settings?.reception_enabled || settings.reception_reschedule === false) {
+      return { success: false as const, state: 'error' as const, error: 'Este horário não pode ser reagendado por aqui. Para remarcar, fale pelo WhatsApp.' };
+    }
+
+    const bookingUrl = bookingPageUrl(professional?.slug);
+    // Conta de demonstração: nada é gravado, como nas outras ações.
+    if (isDemo(appt.professional_id)) return { success: true as const, state: 'rescheduled' as const, bookingUrl };
+
+    const res = await requestRescheduleByClient(appointmentId, todayInSaoPaulo());
+    if (!res.success) return { success: false as const, state: res.state, error: res.error };
+    revalidateReception();
+    return { success: true as const, state: 'rescheduled' as const, bookingUrl };
+  } catch {
+    return failed;
   }
 }

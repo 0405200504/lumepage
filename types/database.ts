@@ -257,6 +257,12 @@ export interface Setting {
   reception_enabled?: boolean;
   /** Recepção: o lembrete automático da véspera leva um botão "Confirmar presença" (migração v61). Desligado por padrão. */
   reception_button?: boolean;
+  /**
+   * Recepção: o cliente pode reagendar pelo lembrete — botão "Reagendar" na conversa e na página do
+   * link (migração v62). O horário é cancelado na hora e ele recebe o link da agenda. Só vale com a
+   * recepção ligada; quem liga a recepção já vê a opção marcada (`false` = desligou).
+   */
+  reception_reschedule?: boolean;
   created_at: string;
   updated_at: string;
 }

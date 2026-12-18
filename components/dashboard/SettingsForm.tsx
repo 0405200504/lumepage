@@ -114,6 +114,8 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
   const [receptionEnabled, setReceptionEnabled] = useState(settings?.reception_enabled ?? false);
   // Dentro da recepção: o lembrete automático da véspera leva um botão de confirmar.
   const [receptionButton, setReceptionButton] = useState(settings?.reception_button ?? false);
+  // Reagendar pelo lembrete: quem liga a recepção já vê marcado (só `false` desliga).
+  const [receptionReschedule, setReceptionReschedule] = useState(settings?.reception_reschedule !== false);
 
   // Mantém os valores atuais do BD para não sobrescrever ao salvar as outras abas
   const whatsappConfirmation = settings?.whatsapp_confirmation_message ||
@@ -163,6 +165,7 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
         booking_font: bookingFont,
         reception_enabled: receptionEnabled,
         reception_button: receptionButton,
+        reception_reschedule: receptionReschedule,
       });
 
       if (pRes.success && sRes.success) {
@@ -608,8 +611,34 @@ export const SettingsForm: React.FC<SettingsFormProps> = ({
                     <span className="text-caption text-n-600 block">
                       No lembrete automático de 1 dia antes, o cliente toca em &quot;Confirmar presença&quot; na própria conversa e o horário já aparece como &quot;Cliente confirmou&quot;, sem abrir página nenhuma.
                     </span>
+                    {receptionReschedule && (
+                      <span className="text-caption text-n-600 block mt-1">
+                        Com o reagendar ligado (logo abaixo), a mensagem leva dois botões: &quot;Confirmar presença&quot; e &quot;Reagendar&quot;.
+                      </span>
+                    )}
                     <span className="text-caption text-n-500 block mt-1">
                       O link continua na mensagem, para o celular em que o botão não aparecer. Vale para o lembrete automático, com o WhatsApp conectado; o botão &quot;Enviar lembrete&quot; continua levando o link.
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {receptionEnabled && (
+                <div className="ml-7 flex items-start gap-2.5 rounded-xl bg-surface-2/70 p-3.5">
+                  <input
+                    type="checkbox"
+                    id="receptionReschedule"
+                    checked={receptionReschedule}
+                    onChange={(e) => setReceptionReschedule(e.target.checked)}
+                    className="h-4.5 w-4.5 mt-0.5 rounded-sm border-n-200 text-wine-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 cursor-pointer"
+                  />
+                  <label htmlFor="receptionReschedule" className="cursor-pointer">
+                    <span className="text-caption font-bold text-n-700 block">Deixar o cliente reagendar pelo lembrete</span>
+                    <span className="text-caption text-n-600 block">
+                      Quem não puder vir toca em &quot;Reagendar&quot;: o horário dele é cancelado na hora, ele recebe o link da sua agenda para escolher outro e o seu celular recebe o aviso.
+                    </span>
+                    <span className="text-caption text-n-500 block mt-1">
+                      Aparece na página do link e, com o botão do WhatsApp ligado, também na conversa. Desligado, quem quiser remarcar fala com você pelo WhatsApp.
                     </span>
                   </label>
                 </div>

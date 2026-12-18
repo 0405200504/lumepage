@@ -161,14 +161,16 @@ export async function GET(req: NextRequest) {
             return true;
           });
           // Recepção ligada (opcional, em Configurações): o lembrete da véspera leva
-          // o link para o cliente confirmar a presença e, se ela escolheu, também um
-          // botão na conversa. As chaves só são lidas quando há lembrete para mandar;
-          // sem elas (ou sem as colunas da v58/v61), sai como sempre.
+          // o link para o cliente confirmar a presença e, se ela escolheu, também os
+          // botões na conversa ("Confirmar presença" e, com o reagendar ligado,
+          // "Reagendar"). As chaves só são lidas quando há lembrete para mandar; sem
+          // elas (ou sem as colunas da v58/v61), sai como sempre.
           const reception = eligible.length > 0
             ? await dbService.getSettingsByProfessional(settings.professional_id).catch(() => null)
             : null;
           const receptionOn = !!reception?.reception_enabled;
           const buttonOn = receptionOn && !!reception?.reception_button;
+          const rescheduleOn = buttonOn && reception?.reception_reschedule !== false;
           for (const appt of eligible) {
             const text = fillTemplate(settings.automation_day_before_message, {
               nome: appt.client_name.split(' ')[0],
@@ -183,7 +185,7 @@ export async function GET(req: NextRequest) {
             // Sem recepção, sai o texto dela, sem tirar nem pôr. Com botão, se o
             // botão não sair, o lembrete vai na hora como texto com link.
             const out = await sendPresenceReminder({
-              text, appointment: appt, todayISO, receptionOn, buttonOn,
+              text, appointment: appt, todayISO, receptionOn, buttonOn, rescheduleOn,
               sendText: (m) => sendWhatsAppText(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, m),
               sendMenu: (m, choices) => sendWhatsAppMenu(settings.uazapi_url, settings.uazapi_token, appt.client_whatsapp, { text: m, choices }),
             });

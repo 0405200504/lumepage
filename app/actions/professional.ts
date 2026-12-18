@@ -101,6 +101,7 @@ export async function updateSettingsAction(professionalId: string, data: Partial
     // A chave da recepção só aceita ligado/desligado.
     if ('reception_enabled' in clean) clean.reception_enabled = clean.reception_enabled === true;
     if ('reception_button' in clean) clean.reception_button = clean.reception_button === true;
+    if ('reception_reschedule' in clean) clean.reception_reschedule = clean.reception_reschedule === true;
 
     const result = await dbService.upsertSettings({
       ...clean,

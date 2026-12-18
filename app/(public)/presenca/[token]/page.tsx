@@ -1,8 +1,8 @@
 import React from 'react';
 import { CalendarX2 } from 'lucide-react';
 import { dbService } from '@/lib/supabase/db';
-import { readPresenceToken } from '@/lib/appointments/presence-token';
-import { presenceStateOf } from '@/lib/appointments/reception';
+import { bookingPageUrl, readPresenceToken } from '@/lib/appointments/presence-token';
+import { presenceStateOf, rescheduleStateOf } from '@/lib/appointments/reception';
 import { resolveAppointmentServices, formatServiceNames } from '@/lib/appointments/services';
 import { isMultiPlace, placeForMessage, placeOfAppointment } from '@/lib/locations/places';
 import { buildWhatsappLink, formatDateBR } from '@/lib/whatsapp';
@@ -11,9 +11,10 @@ import { PresenceCard, type PresenceView } from '@/components/booking/PresenceCa
 /**
  * /presenca/<token> — o link que vai no lembrete (recepção ligada).
  *
- * Abrir a página NÃO confirma nada: o WhatsApp e os antivírus abrem links
- * sozinhos para montar a prévia. A confirmação só acontece no toque do botão
- * (app/actions/reception.ts → confirmPresenceAction).
+ * Abrir a página NÃO confirma nem cancela nada: o WhatsApp e os antivírus
+ * abrem links sozinhos para montar a prévia. Tudo acontece no toque de um
+ * botão (app/actions/reception.ts → confirmPresenceAction e, para quem deixa
+ * reagendar pelo lembrete, requestRescheduleAction).
  */
 
 // Cada abertura lê o agendamento de novo: ele pode ter sido remarcado ou cancelado.
@@ -86,9 +87,14 @@ export default async function PresencePage({ params }: PageProps) {
   const time = appt.start_time.substring(0, 5);
   const brandName = professional.brand_name || professional.name || 'Sua profissional';
 
+  const today = todayInSaoPaulo();
   const view: PresenceView = {
     token,
-    state: presenceStateOf(appt, todayInSaoPaulo()),
+    // Quem já pediu para reagendar por aqui vê o caminho para a agenda, não um "link sem uso".
+    state: rescheduleStateOf(appt, today) === 'requested' ? 'rescheduled' : presenceStateOf(appt, today),
+    // A conta deixa reagendar pelo lembrete? (recepção ligada + a opção — migração v62)
+    selfReschedule: !!settings?.reception_enabled && settings.reception_reschedule !== false,
+    bookingHref: bookingPageUrl(professional.slug) ?? undefined,
     brandName,
     photo: professional.profile_image_url ?? null,
     primaryColor: professional.primary_color ?? null,

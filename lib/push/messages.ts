@@ -78,6 +78,28 @@ export function clientArrivedPush(input: {
   };
 }
 
+/**
+ * Recepção: o cliente pediu para reagendar pelo lembrete e o horário foi
+ * liberado ("Maria pediu para reagendar"). Também sem valor.
+ */
+export function rescheduleRequestedPush(input: {
+  appointmentId: string;
+  clientName: string;
+  serviceNames: string[];
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+}): PushPayload {
+  const client = (input.clientName || '').trim().replace(/\s+/g, ' ') || 'Seu cliente';
+  const services = input.serviceNames.map(s => s.trim()).filter(Boolean).join(' + ');
+  const when = `${formatDateBR(input.date)} às ${spokenTime(input.startTime)}`;
+  return {
+    title: `${client} pediu para reagendar`,
+    body: `${[services, when].filter(Boolean).join(', ')}. O horário foi liberado e o cliente foi direcionado para a sua agenda.`,
+    url: `/dashboard/agenda?data=${input.date}`,
+    tag: `reagendar-${input.appointmentId}`,
+  };
+}
+
 /** Resumo do fim do dia. */
 export function dailyRevenuePush(name: string | null | undefined, cents: number, todayISO: string): PushPayload {
   return {
