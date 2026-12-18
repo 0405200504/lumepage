@@ -28,18 +28,25 @@ type Fields = Pick<Appointment, 'status' | 'date' | 'arrived_at'>;
 
 export function appointmentActionFlags(
   appt: Fields,
-  opts: { receptionOn?: boolean; todayISO: string },
+  opts: {
+    /** Marcas da recepção ("Cliente confirmou", "Chegou") ligadas na conta. */
+    receptionOn?: boolean;
+    /** Botão "Chegou" ligado (Configurações → Recepção). Sem ele, vale `receptionOn`. */
+    arrivalOn?: boolean;
+    todayISO: string;
+  },
 ): AppointmentActionFlags {
   const { status } = appt;
   const open = status === 'pending' || status === 'confirmed';
   const reception = !!opts.receptionOn && status === 'confirmed';
+  const arrival = !!(opts.arrivalOn ?? opts.receptionOn) && status === 'confirmed';
   return {
     confirm: status === 'pending',
     finish: status === 'confirmed',
     noShow: open,
     cancel: open,
     reminder: status !== 'cancelled' && status !== 'no_show',
-    toggleArrived: reception && (!!appt.arrived_at || canMarkArrival(appt, opts.todayISO)),
+    toggleArrived: arrival && (!!appt.arrived_at || canMarkArrival(appt, opts.todayISO)),
     toggleClientConfirmed: reception && appt.date >= opts.todayISO,
   };
 }

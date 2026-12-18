@@ -60,6 +60,8 @@ export const AppointmentSheet: React.FC<{
   /** Vários locais: o horário está num local diferente do que ela atende naquele dia. */
   placeIsUnusual?: boolean;
   receptionOn?: boolean;
+  /** Botão "Chegou" ligado. Sem ele, vale `receptionOn`. */
+  arrivalOn?: boolean;
   todayISO: string;
   actions: AppointmentActions;
   reception: {
@@ -72,7 +74,7 @@ export const AppointmentSheet: React.FC<{
   /** Tela de onde veio, para a trilha. */
   origin?: string;
 }> = ({
-  appointment: a, onClose, services, comanda = [], placeName, placeIsUnusual, receptionOn = false, todayISO,
+  appointment: a, onClose, services, comanda = [], placeName, placeIsUnusual, receptionOn = false, arrivalOn, todayISO,
   actions, reception, onEdit, onFinish, origin = 'Agenda',
 }) => {
   if (!a) return null;
@@ -80,7 +82,7 @@ export const AppointmentSheet: React.FC<{
   const meta = appointmentStatusMeta(a, receptionOn);
   const kind = appointmentKind(a, receptionOn);
   const KindIcon = KIND_ICON[kind];
-  const flags = appointmentActionFlags(a, { receptionOn, todayISO });
+  const flags = appointmentActionFlags(a, { receptionOn, arrivalOn, todayISO });
   const busy = actions.busyId === a.id;
   const receptionBusy = reception.busyId === a.id;
 

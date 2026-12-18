@@ -3,6 +3,7 @@ import { dbService } from '@/lib/supabase/db';
 import { DashboardOverview } from '@/components/dashboard/DashboardOverview';
 import { TasksWidget } from '@/components/dashboard/TasksWidget';
 import { PushNotificationBanner } from '@/components/dashboard/PushNotificationBanner';
+import { receptionFlags } from '@/lib/appointments/reception-settings';
 
 export const metadata = {
   title: 'Início | Lume Agenda',
@@ -32,7 +33,7 @@ export default async function DashboardPage() {
         appointments={appointments}
         services={services}
         productSales={productSales}
-        receptionEnabled={!!settings?.reception_enabled}
+        receptionEnabled={receptionFlags(settings).marks}
       />
 
       {/* No celular, Tarefas tem destino próprio (menu "Mais" → Tarefas e notas). */}

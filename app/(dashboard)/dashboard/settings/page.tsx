@@ -1,6 +1,7 @@
 import { requireProfessional } from '@/lib/auth/session';
 import { dbService } from '@/lib/supabase/db';
 import { SettingsForm } from '@/components/dashboard/SettingsForm';
+import { deskAccessState } from '@/lib/reception/desk';
 
 export const metadata = {
   title: 'Configurações | Lume',
@@ -37,6 +38,7 @@ export default async function DashboardSettingsPage({ searchParams }: PageProps)
       settings={settings}
       googleConnection={googleConnection}
       googleStatus={googleStatus ?? null}
+      receptionAccess={deskAccessState(professionalId, settings)}
     />
   );
 }

@@ -64,8 +64,10 @@ interface AgendaCalendarProps {
   productSales?: ProductSale[];
   /** Dia em que a agenda abre (YYYY-MM-DD). Sem ele, hoje. */
   initialDate?: string;
-  /** Recepção ligada (Configurações): mostra "Cliente confirmou" e "Chegou" e os botões de marcar. */
+  /** Mostra as marcas da recepção ("Cliente confirmou", "Chegou") e o botão de marcar a resposta do cliente. */
   receptionEnabled?: boolean;
+  /** Botão "Chegou" (Configurações → Recepção). Sem ele, vale `receptionEnabled`. */
+  arrivalEnabled?: boolean;
   /** Recepção: link de confirmação de cada horário, para ir junto no lembrete. */
   presenceLinks?: Record<string, string>;
 }
@@ -95,7 +97,7 @@ const apptDragStart = (e: React.DragEvent, apptId: string) => {
 };
 
 export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
-  appointments, timeBlocks, settings, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], productSales = [], initialDate, receptionEnabled = false, presenceLinks,
+  appointments, timeBlocks, settings, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], productSales = [], initialDate, receptionEnabled = false, arrivalEnabled, presenceLinks,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -141,6 +143,8 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   }, []);
   const reception = useReception({ professionalId, onChanged: patchAppt });
   const todayISO = isoOf(today);
+  // Botão "Chegou" com chave própria; contas sem a coluna nova seguem a recepção.
+  const arrivalOn = arrivalEnabled ?? receptionEnabled;
 
   // --- Filtros + opções avançadas (estilo painel lateral) ---
   const [filterStatus, setFilterStatus] = useState<'all' | AppointmentStatus>('all');
@@ -670,6 +674,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
           serviceLabelOf={serviceLabelOf}
           actions={actions}
           receptionOn={receptionEnabled}
+          arrivalOn={arrivalOn}
           todayISO={todayISO}
           reception={receptionHandlers}
         />
@@ -684,6 +689,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
         placeName={sheetAppt ? placeOfAppt(sheetAppt) : null}
         placeIsUnusual={!!sheetAppt && !!placeOfDay(sheetAppt.date) && placeOfAppt(sheetAppt) !== placeOfDay(sheetAppt.date)}
         receptionOn={receptionEnabled}
+        arrivalOn={arrivalOn}
         todayISO={todayISO}
         actions={actions}
         reception={receptionHandlers}
@@ -1931,9 +1937,11 @@ const DayDetail: React.FC<{
   actions: AppointmentActions;
   /** Recepção ligada: os botões "Cliente confirmou" e "Chegou". */
   receptionOn: boolean;
+  /** Botão "Chegou" ligado (chave própria). */
+  arrivalOn: boolean;
   todayISO: string;
   reception: { busyId: string | null; setArrived: (a: Appointment, v: boolean) => void; setClientConfirmed: (a: Appointment, v: boolean) => void };
-}> = ({ iso, appts, tasks, holiday, blocks, extra, lunch, dayPlace, placeOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onOpenAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, paintOf, serviceLabelOf, actions, receptionOn, todayISO, reception }) => {
+}> = ({ iso, appts, tasks, holiday, blocks, extra, lunch, dayPlace, placeOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onOpenAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, paintOf, serviceLabelOf, arrivalOn, actions, receptionOn, todayISO, reception }) => {
   const [y, mo, d] = iso.split('-').map(Number);
   const dateObj = new Date(y, mo - 1, d);
   const longLabel = `${WEEKDAYS_SHORT[dateObj.getDay()]}, ${d} de ${MONTHS[mo - 1]} de ${y}`;
@@ -2087,7 +2095,7 @@ const DayDetail: React.FC<{
               const m: StatusMeta = metaOf(a);
               const paint = paintOf(a);
               const KindIcon = KIND_ICON[paint['data-kind']];
-              const flags = appointmentActionFlags(a, { receptionOn, todayISO });
+              const flags = appointmentActionFlags(a, { receptionOn, arrivalOn, todayISO });
               const busy = actions.busyId === a.id;
               return (
                 <div key={a.id} className="ag card relative mb-2 p-0 overflow-hidden" {...paint}>

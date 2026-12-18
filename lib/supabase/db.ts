@@ -649,7 +649,7 @@ export const dbService = {
       // seu próprio comando best-effort. Assim, se UMA coluna não existir no banco (migração
       // pendente), ela apenas não persiste e avisa no log — sem derrubar o salvamento das
       // demais nem retornar erro para a profissional.
-      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, reception_enabled, reception_button, reception_reschedule, ...core } = data as Partial<Setting> & { professional_id: string };
+      const { requires_deposit, deposit_instructions, booking_theme, booking_font, public_slots_limit, payment_fees, reception_enabled, reception_button, reception_reschedule, reception_arrival, reception_access, reception_access_version, ...core } = data as Partial<Setting> & { professional_id: string };
       const { data: result, error } = await getDb()
         .from('settings')
         .upsert(core, { onConflict: 'professional_id' })
@@ -668,6 +668,9 @@ export const dbService = {
         { key: 'reception_enabled', value: reception_enabled, migration: 'migration_v58_recepcao.sql' },
         { key: 'reception_button', value: reception_button, migration: 'migration_v61_botao_confirmar.sql' },
         { key: 'reception_reschedule', value: reception_reschedule, migration: 'migration_v62_reagendar.sql' },
+        { key: 'reception_arrival', value: reception_arrival, migration: 'migration_v63_recepcao_separada.sql' },
+        { key: 'reception_access', value: reception_access, migration: 'migration_v63_recepcao_separada.sql' },
+        { key: 'reception_access_version', value: reception_access_version, migration: 'migration_v63_recepcao_separada.sql' },
       ];
       for (const { key, value, migration } of optional) {
         if (value === undefined) continue;

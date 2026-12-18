@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { WhatsAppSettings } from '@/types/database';
+import { PresenceAskField } from '@/components/dashboard/PresenceAskField';
+import type { PresenceAskMode } from '@/lib/appointments/reception-settings';
 import {
   saveWhatsAppSettingsAction,
   setupWebhookAction,
@@ -21,6 +23,14 @@ interface WhatsAppPanelProps {
   initialSettings: WhatsAppSettings | null;
   /** true quando o servidor cria a instância sozinho (UAZAPI_ADMIN_TOKEN configurado). */
   canAutoProvision: boolean;
+  /**
+   * Como o lembrete do dia anterior pede a confirmação de presença (fica na
+   * tabela `settings`, não em `whatsapp_settings`). Sem isto, a tela trata
+   * como "não pedir" e não grava nada dessas chaves.
+   */
+  initialPresence?: { mode: PresenceAskMode; reschedule: boolean } | null;
+  /** Entra em {profissional} na prévia do lembrete. */
+  professionalName?: string | null;
 }
 
 type ConnectionStatus = 'open' | 'connecting' | 'close' | 'qr' | 'hibernated' | 'error' | 'not_configured' | 'loading';
@@ -78,7 +88,7 @@ function friendlyQrError(message?: string | null): string {
  * Os campos antigos da persona continuam no banco e são preservados a cada
  * salvamento.
  */
-export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPanelProps) {
+export function WhatsAppPanel({ initialSettings, canAutoProvision, initialPresence, professionalName }: WhatsAppPanelProps) {
   const { success, error } = useToast();
   const [isPending, startTransition] = useTransition();
 
@@ -93,6 +103,12 @@ export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPan
     initialSettings?.automation_day_before_message || 'Olá, {nome}! Lembrete: amanhã você tem {servico} às {horario} com {profissional}. Até lá! 💛'
   );
   const [autoDayBeforeTime, setAutoDayBeforeTime] = useState((initialSettings?.automation_day_before_time || '10:00').substring(0, 5));
+  // Pedido de confirmação de presença: vai DENTRO do lembrete do dia anterior.
+  const [askMode, setAskMode] = useState<PresenceAskMode>(initialPresence?.mode ?? 'off');
+  const [askReschedule, setAskReschedule] = useState(initialPresence?.reschedule ?? true);
+  // O que está gravado: o pedido só é enviado ao servidor quando muda (uma aba
+  // aberta há tempo não desfaz o que foi ajustado depois em outro aparelho).
+  const savedAsk = useRef({ mode: initialPresence?.mode ?? 'off', reschedule: initialPresence?.reschedule ?? true });
   const [autoDayOfEnabled, setAutoDayOfEnabled] = useState(initialSettings?.automation_day_of_enabled ?? false);
   const [autoDayOfMessage, setAutoDayOfMessage] = useState(
     initialSettings?.automation_day_of_message || 'Bom dia, {nome}! 🌸 Hoje é o dia do seu {servico} às {horario}. Te esperamos!'
@@ -390,10 +406,19 @@ export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPan
   }
 
   function handleSaveAutomations() {
+    const askChanged = !!initialPresence && (
+      askMode !== savedAsk.current.mode
+      || (askMode !== 'off' && askReschedule !== savedAsk.current.reschedule)
+    );
     startTransition(async () => {
-      const res = await saveWhatsAppSettingsAction(buildPayload());
-      if (res.success) success('Salvo!', 'Suas mensagens automáticas foram atualizadas.');
-      else error('Erro ao salvar', res.error || 'Tente novamente.');
+      const res = await saveWhatsAppSettingsAction({
+        ...buildPayload(),
+        ...(askChanged ? { presence: { mode: askMode, reschedule: askReschedule } } : {}),
+      });
+      if (res.success) {
+        if (askChanged) savedAsk.current = { mode: askMode, reschedule: askReschedule };
+        success('Salvo!', 'Suas mensagens automáticas foram atualizadas.');
+      } else error('Erro ao salvar', res.error || 'Tente novamente.');
     });
   }
 
@@ -716,12 +741,33 @@ export function WhatsAppPanel({ initialSettings, canAutoProvision }: WhatsAppPan
           <AutomationCard
             icon={BellRing}
             title="Lembrete — dia anterior"
-            description="Na véspera do atendimento"
+            description={
+              !initialPresence ? 'Na véspera do atendimento'
+              : autoDayBeforeEnabled
+                ? (askMode === 'off' ? 'Na véspera do atendimento' : 'Na véspera, pedindo a confirmação de presença')
+                : 'Na véspera do atendimento. É aqui que se pede a confirmação de presença.'
+            }
             enabled={autoDayBeforeEnabled}
             onToggle={setAutoDayBeforeEnabled}
+            note={
+              initialPresence && !autoDayBeforeEnabled && askMode !== 'off'
+                ? 'A confirmação de presença está ligada, mas ela só sai junto com este lembrete. Ligue o lembrete para o cliente receber o pedido.'
+                : undefined
+            }
           >
             <MessageField value={autoDayBeforeMessage} onChange={setAutoDayBeforeMessage} />
             <TimeField value={autoDayBeforeTime} onChange={setAutoDayBeforeTime} />
+            {initialPresence && (
+              <PresenceAskField
+                mode={askMode}
+                onModeChange={setAskMode}
+                reschedule={askReschedule}
+                onRescheduleChange={setAskReschedule}
+                message={autoDayBeforeMessage}
+                professionalName={professionalName}
+                customVariables={Object.fromEntries(varRows.filter(r => r.key.trim()).map(r => [r.key.trim(), r.value]))}
+              />
+            )}
           </AutomationCard>
 
           <AutomationCard
@@ -871,7 +917,7 @@ function TimeField({ value, onChange, label = 'Horário de envio' }: { value: st
 }
 
 function AutomationCard({
-  icon: Icon, title, description, enabled, onToggle, children,
+  icon: Icon, title, description, enabled, onToggle, note, children,
 }: {
   /** Ícone lucide 20px. Era um emoji em string — família gráfica que não é a
       nossa, tamanho que não obedece à escala e desenho que muda por sistema
@@ -881,6 +927,8 @@ function AutomationCard({
   description: string;
   enabled: boolean;
   onToggle: (v: boolean) => void;
+  /** Aviso que aparece mesmo com o cartão fechado (uma opção ligada que depende deste envio). */
+  note?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -900,6 +948,12 @@ function AutomationCard({
           </span>
         </span>
       </label>
+      {note && (
+        <div className="flex items-start gap-2 border-t border-[color-mix(in_srgb,var(--color-warn)_25%,transparent)] bg-[color-mix(in_srgb,var(--color-warn)_8%,transparent)] px-4 py-2.5">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden />
+          <p className="text-caption text-warn">{note}</p>
+        </div>
+      )}
       {enabled && <div className="space-y-3 border-t border-line px-4 py-3">{children}</div>}
     </div>
   );

@@ -23,6 +23,7 @@ import {
 import { createManualAppointmentAction } from '@/app/actions/booking';
 import { appointmentStatusMeta } from '@/lib/appointments/status';
 import { appointmentActionFlags, appointmentDurationMin, addMinutesToTime, matchesAppointmentSearch } from '@/lib/appointments/row-actions';
+import { receptionFlags } from '@/lib/appointments/reception-settings';
 import { useReception } from './useReception';
 import { useAppointmentActions } from './useAppointmentActions';
 import { CancelAppointmentDialog } from './CancelAppointmentDialog';
@@ -86,8 +87,11 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
 }) => {
   const router = useRouter();
   const { success, error, info } = useToast();
-  // Recepção (opcional, em Configurações): "Cliente confirmou" e "Chegou".
-  const receptionOn = !!settings?.reception_enabled;
+  // Duas chaves opcionais: as marcas da recepção ("Cliente confirmou", com o
+  // botão de marcar a resposta) e o botão "Chegou".
+  const receptionKeys = receptionFlags(settings);
+  const receptionOn = receptionKeys.marks;
+  const arrivalOn = receptionKeys.arrival;
   const reception = useReception({
     professionalId,
     onChanged: (id, patch) => { onAppointmentChanged?.(id, patch); router.refresh(); },
@@ -382,39 +386,59 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
 
   // Ações de um agendamento — reutilizadas na tabela (desktop) e nos cards (mobile)
   // Recepção: "Chegou" só no dia do atendimento; "Confirmou" enquanto o horário não passou.
-  const flagsOf = (app: Appointment) => appointmentActionFlags(app, { receptionOn, todayISO: hojeISO });
+  const flagsOf = (app: Appointment) => appointmentActionFlags(app, { receptionOn, arrivalOn, todayISO: hojeISO });
   const canToggleArrival = (app: Appointment) => flagsOf(app).toggleArrived;
   const canToggleClientConfirmed = (app: Appointment) => flagsOf(app).toggleClientConfirmed;
-  const hasReceptionToggles = (app: Appointment) => canToggleArrival(app) || canToggleClientConfirmed(app);
 
-  /** Os dois liga/desliga da recepção. Marcado, o botão fica pintado; outro toque desfaz. */
-  const receptionToggles = (app: Appointment) => (
-    <>
-      {canToggleArrival(app) && (
-        <button
-          onClick={() => reception.setArrived(app, !app.arrived_at)}
-          disabled={reception.busyId === app.id}
-          aria-pressed={!!app.arrived_at}
-          title={app.arrived_at ? 'Desmarcar a chegada' : 'O cliente chegou: avisa o celular da profissional'}
-          className={`${iconBtn} ${app.arrived_at ? 'bg-[color:var(--color-signal-bg)] text-[color:var(--color-signal-ink)]' : 'hover:bg-n-50 text-n-600 border border-n-200'}`}
-        >
-          <DoorOpen className="h-4 w-4" />
-          <span className={iconLabel}>Chegou</span>
-        </button>
-      )}
-      {canToggleClientConfirmed(app) && (
-        <button
-          onClick={() => reception.setClientConfirmed(app, !app.client_confirmed_at)}
-          disabled={reception.busyId === app.id}
-          aria-pressed={!!app.client_confirmed_at}
-          title={app.client_confirmed_at ? 'Desmarcar a confirmação do cliente' : 'O cliente confirmou que vem'}
-          className={`${iconBtn} ${app.client_confirmed_at ? 'bg-success-bg text-success' : 'hover:bg-n-50 text-n-600 border border-n-200'}`}
-        >
-          <UserCheck className="h-4 w-4" />
-          <span className={iconLabel}>Confirmou</span>
-        </button>
-      )}
-    </>
+  /**
+   * "Chegou" fica SEMPRE à vista no dia do atendimento: é o botão que a
+   * recepção procura na hora em que o cliente entra. Dobrado atrás do "⋯" (no
+   * celular) ou só no hover (no computador), parecia que a opção não existia.
+   * Marcado, o botão fica pintado; outro toque desfaz.
+   */
+  const arrivalToggle = (app: Appointment) => (
+    <button
+      type="button"
+      onClick={() => reception.setArrived(app, !app.arrived_at)}
+      disabled={reception.busyId === app.id}
+      aria-pressed={!!app.arrived_at}
+      title={app.arrived_at ? 'Desmarcar a chegada' : 'O cliente chegou: avisa o celular de quem atende'}
+      className={`${iconBtn} ${app.arrived_at ? 'bg-[color:var(--color-signal-bg)] text-[color:var(--color-signal-ink)]' : 'hover:bg-n-50 text-n-600 border border-n-200'}`}
+    >
+      <DoorOpen className="h-4 w-4" />
+      <span className={iconLabel}>Chegou</span>
+    </button>
+  );
+
+  /** O mesmo botão no cartão do celular, por extenso e do tamanho de um toque. */
+  const arrivalToggleMobile = (app: Appointment) => (
+    <button
+      type="button"
+      onClick={() => reception.setArrived(app, !app.arrived_at)}
+      disabled={reception.busyId === app.id}
+      aria-pressed={!!app.arrived_at}
+      className={`${row.narrowOnly} tap mt-2 inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-caption font-semibold transition-ui disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${
+        app.arrived_at ? 'bg-[color:var(--color-signal-bg)] text-[color:var(--color-signal-ink)]' : 'bg-wine-700 text-white'
+      }`}
+    >
+      <DoorOpen className="h-4 w-4" aria-hidden />
+      {app.arrived_at ? 'Chegou' : 'Marcar que chegou'}
+    </button>
+  );
+
+  /** "Cliente confirmou", marcado à mão (o cliente avisou por fora do lembrete). */
+  const confirmedToggle = (app: Appointment) => (
+    <button
+      type="button"
+      onClick={() => reception.setClientConfirmed(app, !app.client_confirmed_at)}
+      disabled={reception.busyId === app.id}
+      aria-pressed={!!app.client_confirmed_at}
+      title={app.client_confirmed_at ? 'Desmarcar a confirmação do cliente' : 'O cliente confirmou que vem'}
+      className={`${iconBtn} ${app.client_confirmed_at ? 'bg-success-bg text-success' : 'hover:bg-n-50 text-n-600 border border-n-200'}`}
+    >
+      <UserCheck className="h-4 w-4" />
+      <span className={iconLabel}>Confirmou</span>
+    </button>
   );
 
   const AppointmentActions = ({ app }: { app: Appointment }) => {
@@ -628,6 +652,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                             {/* Celular: o status vem aqui embaixo, em vez de disputar
                                 a largura com o nome na mesma linha. */}
                             <span className={`${row.narrowOnly} mt-1.5 block`}><StatusLabel tone={m.tone}>{m.label}</StatusLabel></span>
+                            {canToggleArrival(app) && arrivalToggleMobile(app)}
                             {app.notes && (
                               <p className="mt-1.5 text-caption text-n-600 border-l-2 border-wine-200 pl-2">
                                 {app.notes}
@@ -652,10 +677,14 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                                 mudam o próprio selo. Fora do hover eles não ocupam
                                 largura; reservados como as outras ações, tiravam
                                 metade do espaço do nome e do serviço a 1280px. */}
-                            {hasReceptionToggles(app) && (
+                            {canToggleClientConfirmed(app) && (
                               <div className={`${row.hoverToggles} items-center gap-1.5`}>
-                                {receptionToggles(app)}
+                                {confirmedToggle(app)}
                               </div>
+                            )}
+                            {/* "Chegou" não espera o hover: no dia, fica sempre à vista. */}
+                            {canToggleArrival(app) && (
+                              <div className={`${row.inlineActions} items-center`}>{arrivalToggle(app)}</div>
                             )}
                             <StatusPill tone={m.tone} className={row.pill}>
                               {m.label}
@@ -680,7 +709,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                         </div>
                         {openActions === app.id && (
                           <div className={`${row.narrowOnly} flex items-center gap-1 flex-wrap px-4 pb-3 pt-2 border-t border-line`}>
-                            {receptionToggles(app)}
+                            {canToggleClientConfirmed(app) && confirmedToggle(app)}
                             <AppointmentActions app={app} />
                           </div>
                         )}

@@ -1,6 +1,9 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import { authService } from '@/lib/auth/auth';
+import { isDemo } from '@/lib/demo';
+import { isPresenceAskMode, presenceAskPatch, type PresenceAskMode } from '@/lib/appointments/reception-settings';
 import { dbService } from '@/lib/supabase/db';
 import { configureUazapiWebhook, checkUazapiStatus, sendWhatsAppText, getUazapiQRCode } from '@/lib/uazapi';
 import { conectarWhatsApp, desconectarWhatsApp, situacaoWhatsApp } from '@/lib/whatsapp/conexao';
@@ -52,6 +55,13 @@ export async function saveWhatsAppSettingsAction(input: {
   automation_followup_time?: string;
   bot_blocked_numbers?: string[];
   custom_variables?: Record<string, string>;
+  /**
+   * Como o lembrete do dia anterior pede a confirmação de presença. A opção
+   * mora nesta tela porque vai DENTRO desse lembrete, mas as chaves são da
+   * tabela `settings` (reception_enabled / _button / _reschedule). Ausente, as
+   * chaves ficam como estão — a tela só manda quando a escolha muda.
+   */
+  presence?: { mode: PresenceAskMode; reschedule?: boolean };
 }) {
   try {
     const professionalId = await getProfessionalId();
@@ -86,6 +96,26 @@ export async function saveWhatsAppSettingsAction(input: {
       bot_blocked_numbers: Array.from(new Set((input.bot_blocked_numbers ?? []).map(normalizeWhatsapp).filter(Boolean))),
       custom_variables: input.custom_variables ?? {},
     });
+
+    if (input.presence && !isDemo(professionalId)) {
+      if (!isPresenceAskMode(input.presence.mode)) {
+        return { success: false as const, error: 'Escolha como pedir a confirmação de presença.' };
+      }
+      const patch = presenceAskPatch(input.presence.mode, input.presence.reschedule !== false);
+      const saved = await dbService.upsertSettings({ professional_id: professionalId, ...patch });
+      // Coluna ausente não derruba o salvamento (ver upsertSettings): confere se pegou.
+      const stuck = (Object.keys(patch) as Array<keyof typeof patch>).every(k => saved?.[k] === patch[k]);
+      if (!stuck) {
+        return {
+          success: false as const,
+          error: 'As mensagens foram salvas, mas a confirmação de presença ainda não. Tente de novo em alguns minutos.',
+        };
+      }
+      // As marcas "Cliente confirmou" aparecem (ou somem) no Início, na Agenda e em Agendamentos.
+      revalidatePath('/dashboard');
+      revalidatePath('/dashboard/agenda');
+      revalidatePath('/dashboard/appointments');
+    }
     return { success: true as const, settings };
   } catch (e: unknown) {
     return { success: false as const, error: e instanceof Error ? e.message : 'Erro ao salvar configurações.' };
