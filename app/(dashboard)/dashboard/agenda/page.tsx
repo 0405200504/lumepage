@@ -20,7 +20,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
   const session = await requireProfessional();
   const professionalId = session.professional_id!;
 
-  const [appointments, settings, timeBlocks, tasks, services, clients, availabilityRules, extraDays, locations, products] = await Promise.all([
+  const [appointments, settings, timeBlocks, tasks, services, clients, availabilityRules, extraDays, locations, products, productSales] = await Promise.all([
     dbService.getAppointmentsByProfessional(professionalId),
     dbService.getSettingsByProfessional(professionalId),
     dbService.getTimeBlocksByProfessional(professionalId),
@@ -30,8 +30,10 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
     dbService.getAvailabilityRulesByProfessional(professionalId).catch(() => []),
     dbService.getExtraDaysByProfessional(professionalId).catch(() => []),
     dbService.getLocationsByProfessional(professionalId).catch(() => []),
-    // A comanda: ao finalizar, a janela pergunta se a cliente vai levar algum produto.
+    // A comanda: ao finalizar, a janela pergunta se a cliente vai levar algum produto…
     dbService.getProductsByProfessional(professionalId).catch(() => []),
+    // …e a ficha do horário (e a visão Lista) mostra o que já saiu em cada atendimento.
+    dbService.getProductSalesByProfessional(professionalId).catch(() => []),
   ]);
 
   // Recepção (opcional): rótulos "Cliente confirmou" e "Chegou", os botões de
@@ -45,7 +47,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       initialDate={initialDate}
       appointments={appointments}
       timeBlocks={timeBlocks}
-      reminderTemplate={settings?.whatsapp_confirmation_message || ''}
+      settings={settings}
       professionalId={professionalId}
       initialTasks={tasks}
       services={services}
@@ -54,6 +56,7 @@ export default async function AgendaPage({ searchParams }: { searchParams: Promi
       extraDays={extraDays}
       locations={locations}
       products={products}
+      productSales={productSales}
       receptionEnabled={receptionEnabled}
       presenceLinks={presenceLinks}
     />

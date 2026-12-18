@@ -894,18 +894,93 @@ select.field-input { padding-right: 34px; }
 .rail-wine .rail-tooltip { background: #fff; color: var(--color-wine-800); }
 
 /* AGENDA no celular: a grade do dia é a tela — sem cartão nem rolagem
-   interna, como num app de calendário. Os blocos ficam sólidos na cor do
-   status, com texto branco: no celular não dá para ler uma barra de 3px. */
+   interna, como num app de calendário. A cor de cada bloco vem de
+   `.ag-block` (logo abaixo), a mesma do computador. */
 @media (max-width: 1023px) {
   .agenda-day { box-shadow: none; border-radius: 0; margin-left: -1rem; margin-right: -1rem; }
   .agenda-day__scroll { max-height: none !important; overflow: visible; padding-top: 10px; }
-  .agenda-day .appt-block { border-color: transparent; border-radius: 8px; color: #fff; }
-  .agenda-day .appt-block span { color: inherit; }
-  .agenda-day .appt-block[data-status='confirmed'] { background: var(--color-success); }
-  .agenda-day .appt-block[data-status='pending']   { background: var(--color-warning); }
-  .agenda-day .appt-block[data-status='completed'] { background: var(--color-info); }
-  .agenda-day .appt-block[data-status='no_show']   { background: var(--color-danger); }
-  .agenda-day .appt-block[data-status='cancelled'] { background: var(--color-n-200); color: var(--color-n-600); }
+}
+
+/* =========================================================
+   AGENDA COLORIDA · uma cor para cada tipo de coisa na grade
+   ---------------------------------------------------------
+   `.ag` só ESCOLHE a cor-base (`--ag`), pelo tipo (`data-kind`) ou,
+   na opção "cor por serviço", pela posição do serviço (`data-tint`).
+   Quem pinta são as classes de baixo, todas por mistura com a
+   superfície: bloco de fundo claro, texto escuro do mesmo matiz e
+   uma barra viva na aresta esquerda. No tema escuro a mesma regra
+   devolve fundo fundo e texto claro, sem um bloco de exceções.
+
+   A cor nunca vai sozinha: todo bloco traz o ícone do tipo e o
+   texto (nome da cliente, "Intervalo", "Bloqueado"…), e a legenda
+   acima da grade repete os mesmos tons com a palavra ao lado.
+
+   Em @layer components para as utilities do JSX (posição, largura,
+   `lg:hidden`) continuarem ganhando.
+   ========================================================= */
+@layer components {
+  .ag { --ag: var(--agenda-confirmed); }
+  .ag[data-kind='pending']          { --ag: var(--agenda-pending); }
+  .ag[data-kind='confirmed'],
+  .ag[data-kind='client_confirmed'] { --ag: var(--agenda-confirmed); }
+  .ag[data-kind='arrived']          { --ag: var(--agenda-arrived); }
+  .ag[data-kind='completed']        { --ag: var(--agenda-completed); }
+  .ag[data-kind='no_show']          { --ag: var(--agenda-noshow); }
+  .ag[data-kind='cancelled']        { --ag: var(--agenda-cancelled); }
+  .ag[data-kind='task']             { --ag: var(--agenda-task); }
+  .ag[data-kind='break']            { --ag: var(--agenda-break); }
+  .ag[data-kind='block']            { --ag: var(--agenda-block); }
+  .ag[data-kind='extra']            { --ag: var(--agenda-extra); }
+  /* Cor por serviço: vence a do tipo. */
+  .ag[data-tint='1'] { --ag: var(--agenda-s1); }
+  .ag[data-tint='2'] { --ag: var(--agenda-s2); }
+  .ag[data-tint='3'] { --ag: var(--agenda-s3); }
+  .ag[data-tint='4'] { --ag: var(--agenda-s4); }
+  .ag[data-tint='5'] { --ag: var(--agenda-s5); }
+  .ag[data-tint='6'] { --ag: var(--agenda-s6); }
+  .ag[data-tint='7'] { --ag: var(--agenda-s7); }
+  .ag[data-tint='8'] { --ag: var(--agenda-s8); }
+
+  /* O bloco: fundo claro do tom, contorno um pouco mais forte, texto escuro do tom. */
+  .ag-block {
+    background-color: color-mix(in oklab, var(--ag) var(--agenda-fill), var(--color-surface));
+    border: 1px solid color-mix(in oklab, var(--ag) var(--agenda-edge), var(--color-surface));
+    color: color-mix(in oklab, var(--ag) var(--agenda-ink), var(--color-heading));
+  }
+  /* Pedaços soltos do mesmo tom: a barra da aresta, o ponto da legenda, um texto. */
+  .ag-bar  { background-color: var(--ag); }
+  .ag-dot  { background-color: var(--ag); }
+  .ag-text { color: color-mix(in oklab, var(--ag) var(--agenda-ink), var(--color-heading)); }
+  .ag-soft { background-color: color-mix(in oklab, var(--ag) var(--agenda-fill), var(--color-surface)); }
+
+  /* Listras: tempo em que ninguém agenda (intervalo e bloqueio). A forma
+     separa "pausa" de "horário marcado" mesmo para quem não distingue as cores. */
+  .ag-hatch {
+    background-image: repeating-linear-gradient(
+      135deg,
+      color-mix(in oklab, var(--ag) 17%, transparent) 0 6px,
+      transparent 6px 13px
+    );
+  }
+
+  /* Cancelado e falta: o nome riscado diz o que a cor sozinha não diria. */
+  .ag-block[data-kind='cancelled'] .ag-name,
+  .ag-block[data-state='cancelled'] .ag-name { text-decoration: line-through; }
+
+  /* Cor por serviço: como a cor passa a dizer QUAL serviço, o estado vai na
+     forma. Pendente = contorno tracejado e fundo mais leve (ainda não está
+     fechado); finalizado e falta = fundo mais leve (já passou). */
+  .ag-block[data-state='pending'] {
+    border-style: dashed;
+    border-color: color-mix(in oklab, var(--ag) 70%, var(--color-surface));
+    background-color: color-mix(in oklab, var(--ag) 7%, var(--color-surface));
+  }
+  .ag-block[data-state='completed'],
+  .ag-block[data-state='no_show'],
+  .ag-block[data-state='cancelled'] {
+    background-color: color-mix(in oklab, var(--ag) 8%, var(--color-surface));
+  }
+  .ag-block[data-state='no_show'] .ag-name { text-decoration: line-through; }
 }
 
 /* Tooltip do rail: 400ms de atraso na ENTRADA e saída imediata. Sem o

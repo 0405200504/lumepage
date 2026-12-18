@@ -1,43 +1,54 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  ChevronLeft, ChevronRight, ChevronDown, CalendarDays, CalendarRange, LayoutGrid,
-  X, MessageCircle, Clock, PartyPopper, NotebookPen, Plus, Check, CheckCircle, Trash2, GripVertical, Pencil,
-  SlidersHorizontal, Lock, UtensilsCrossed, Layers, Moon,
+  ChevronLeft, ChevronRight, ChevronDown, CalendarDays,
+  X, MessageCircle, PartyPopper, NotebookPen, Plus, Check, CheckCircle, Trash2, GripVertical, Pencil,
+  SlidersHorizontal, Lock, Coffee, Moon, Search,
 } from 'lucide-react';
-import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay, ProfessionalLocation, Product } from '@/types/database';
+import { Appointment, Service, TimeBlock, Task, Client, AvailabilityRule, ExtraDay, ProfessionalLocation, Product, ProductSale, Setting } from '@/types/database';
 import { bookingLocationId, isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation, placeForMessage } from '@/lib/locations/places';
-import { priceAt } from '@/lib/locations/prices';
 import { getHolidayMap, Holiday } from '@/lib/holidays/brazil';
-import { statusMeta, appointmentStatusMeta, type StatusMeta } from '@/lib/appointments/status';
-import { canMarkArrival, wantsPresenceLink } from '@/lib/appointments/presence';
-import { buildReminderLink, formatPriceBRL } from '@/lib/whatsapp';
+import { appointmentStatusMeta, type StatusMeta } from '@/lib/appointments/status';
+import {
+  AGENDA_COLOR_BY_KEY, KIND_LABEL, STATUS_ORDER, appointmentKind, appointmentTint, countByStatus, dayMarks,
+  dayServiceMarks, isAgendaColorBy, serviceTints, visibleOnGrid,
+  type AgendaColorBy, type AgendaKind, type DayMark, type StatusCounts,
+} from '@/lib/appointments/agenda-kinds';
+import { appointmentActionFlags } from '@/lib/appointments/row-actions';
 import { createTaskAction, toggleTaskAction, deleteTaskAction, updateTaskAction } from '@/app/actions/crm';
-import { deleteAppointmentAction, updateAppointmentAction } from '@/app/actions/professional';
-import { PAYMENT_METHODS, PAYMENT_UNDECIDED } from '@/lib/payment';
-import { resolveAppointmentServices, formatServiceNames, serviceIdsOf, sumDurationMinutes, sumPriceCents } from '@/lib/appointments/services';
+import { updateAppointmentAction } from '@/app/actions/professional';
+import { resolveAppointmentServices, formatServiceNames } from '@/lib/appointments/services';
 import { AppointmentStatus } from '@/types/database';
 import { QuickAppointmentModal } from './QuickAppointmentModal';
 import { FinishAppointmentModal } from './FinishAppointmentModal';
 import { useReception } from './useReception';
+import { useAppointmentActions, type AppointmentActions } from './useAppointmentActions';
+import { CancelAppointmentDialog } from './CancelAppointmentDialog';
+import { EditAppointmentModal } from './EditAppointmentModal';
+import { AppointmentSheet } from './AppointmentSheet';
+import { AppointmentsList } from './AppointmentsList';
+import { KIND_ICON } from './agendaKindIcon';
 import { QuickAddFab } from '../ui/QuickAddFab';
 import { Button } from '../ui/Button';
 import { Segmented } from '../ui/Segmented';
 import { MonoTrail } from '../ui/Mono';
-import { StatusLabel } from '../ui/StatusDot';
 import { StatusPill } from '../ui/StatusPill';
 import { EmptyState } from '../ui/EmptyState';
 import { CalendarPlus, CalendarClock, ShoppingBag, MapPin, DoorOpen, UserCheck } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 
-type View = 'year' | 'month' | 'week' | 'day';
+type View = 'year' | 'month' | 'week' | 'day' | 'list';
+
+/** Como um bloco de agendamento se pinta: o tipo (cor) e, na opção por serviço, o tom e o estado. */
+type Paint = { 'data-kind': AgendaKind; 'data-tint'?: number; 'data-state'?: AppointmentStatus };
 
 interface AgendaCalendarProps {
   appointments: Appointment[];
   timeBlocks: TimeBlock[];
-  reminderTemplate?: string;
+  /** Textos do lembrete e do cancelamento, e a recepção. A ficha do horário e a visão Lista usam. */
+  settings?: Setting | null;
   professionalId: string;
   initialTasks: Task[];
   services: Service[];
@@ -49,21 +60,14 @@ interface AgendaCalendarProps {
   locations?: ProfessionalLocation[];
   /** Catálogo de produtos: com algum à venda, finalizar pergunta se a cliente vai levar. */
   products?: Product[];
+  /** Vendas de produto: as ligadas a um atendimento aparecem na ficha e na lista. */
+  productSales?: ProductSale[];
   /** Dia em que a agenda abre (YYYY-MM-DD). Sem ele, hoje. */
   initialDate?: string;
   /** Recepção ligada (Configurações): mostra "Cliente confirmou" e "Chegou" e os botões de marcar. */
   receptionEnabled?: boolean;
   /** Recepção: link de confirmação de cada horário, para ir junto no lembrete. */
   presenceLinks?: Record<string, string>;
-}
-
-/** O que o painel do dia precisa para a recepção. */
-interface DayReception {
-  todayISO: string;
-  busyId: string | null;
-  onArrived: (a: Appointment, arrived: boolean) => void;
-  onClientConfirmed: (a: Appointment, confirmed: boolean) => void;
-  linkOf: (a: Appointment) => string | undefined;
 }
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
@@ -91,7 +95,7 @@ const apptDragStart = (e: React.DragEvent, apptId: string) => {
 };
 
 export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
-  appointments, timeBlocks, reminderTemplate, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], initialDate, receptionEnabled = false, presenceLinks,
+  appointments, timeBlocks, settings, professionalId, initialTasks, services, clients, availabilityRules = [], extraDays = [], locations = [], products = [], productSales = [], initialDate, receptionEnabled = false, presenceLinks,
 }) => {
   const router = useRouter();
   const { success, error } = useToast();
@@ -110,21 +114,33 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   const [quickBook, setQuickBook] = useState<{ date: string; time?: string } | null>(null);
   // Atendimento sendo finalizado (a comanda: produtos + como foi pago).
   const [finishing, setFinishing] = useState<Appointment | null>(null);
+  // A ficha do horário (abre ao tocar num bloco) e a janela de editar.
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Appointment | null>(null);
+
+  // Cores dos agendamentos: pela situação (padrão) ou pelo serviço. A escolha
+  // fica guardada no aparelho; lida depois de montar, para o servidor e o
+  // navegador desenharem a mesma coisa na primeira pintura.
+  const [colorBy, setColorBy] = useState<AgendaColorBy>('status');
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(AGENDA_COLOR_BY_KEY);
+      if (isAgendaColorBy(saved)) setColorBy(saved);
+    } catch { /* sem armazenamento: fica o padrão */ }
+  }, []);
+  const chooseColorBy = (v: AgendaColorBy) => {
+    setColorBy(v);
+    try { window.localStorage.setItem(AGENDA_COLOR_BY_KEY, v); } catch { /* idem */ }
+  };
 
   // Recepção (opcional): o rótulo do horário ganha "Cliente confirmou" e "Chegou".
   const metaOf = (a: Appointment): StatusMeta => appointmentStatusMeta(a, receptionEnabled);
-  const reception = useReception({
-    professionalId,
-    onChanged: (id, patch) => setAppts(list => list.map(x => (x.id === id ? { ...x, ...patch } : x))),
-  });
+  /** Atualiza a cópia local na hora (null = o horário saiu: foi para a lixeira). */
+  const patchAppt = useCallback((id: string, patch: Partial<Appointment> | null) => {
+    setAppts(list => (patch === null ? list.filter(x => x.id !== id) : list.map(x => (x.id === id ? { ...x, ...patch } : x))));
+  }, []);
+  const reception = useReception({ professionalId, onChanged: patchAppt });
   const todayISO = isoOf(today);
-  const dayReception: DayReception | undefined = receptionEnabled ? {
-    todayISO,
-    busyId: reception.busyId,
-    onArrived: (a, v) => { void reception.setArrived(a, v); },
-    onClientConfirmed: (a, v) => { void reception.setClientConfirmed(a, v); },
-    linkOf: (a) => (wantsPresenceLink(a, todayISO) ? presenceLinks?.[a.id] : undefined),
-  } : undefined;
 
   // --- Filtros + opções avançadas (estilo painel lateral) ---
   const [filterStatus, setFilterStatus] = useState<'all' | AppointmentStatus>('all');
@@ -150,16 +166,22 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   useEffect(() => { setTasks(initialTasks); }, [initialTasks]);
   useEffect(() => { setAppts(appointments); }, [appointments]);
 
-  // Agendamentos após filtros (status / cliente / serviço). Alimenta todas as visões.
-  const filteredAppointments = useMemo(() => appts.filter(a => {
-    if (filterStatus !== 'all' && a.status !== filterStatus) return false;
+  // Agendamentos após os filtros de cliente e serviço. É sobre eles que a
+  // legenda conta quantos há de cada situação, e é o que a visão Lista recebe.
+  const baseAppointments = useMemo(() => appts.filter(a => {
     if (filterClient !== 'all' && a.client_id !== filterClient) return false;
     if (filterService !== 'all') {
       const ids = a.service_ids && a.service_ids.length ? a.service_ids : [a.service_id];
       if (!ids.includes(filterService)) return false;
     }
     return true;
-  }), [appts, filterStatus, filterClient, filterService]);
+  }), [appts, filterClient, filterService]);
+
+  // …e depois do filtro de situação. Alimenta todas as visões da grade.
+  const filteredAppointments = useMemo(
+    () => (filterStatus === 'all' ? baseAppointments : baseAppointments.filter(a => a.status === filterStatus)),
+    [baseAppointments, filterStatus],
+  );
 
   const apptByDate = useMemo(() => {
     const map: Record<string, Appointment[]> = {};
@@ -243,7 +265,51 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   // usando o mapa completo, pois ali o feriado é informação útil mesmo escondido na grade.
   const visibleHolidayMap = showHolidays ? holidayMap : EMPTY_MAP;
 
-  const activeOf = (list: Appointment[] = []) => list.filter(a => a.status !== 'cancelled');
+  // O que a grade mostra: cancelado fica de fora (o horário voltou a estar
+  // livre), a não ser que o filtro peça justamente os cancelados.
+  const activeOf = (list: Appointment[] = []) => visibleOnGrid(list, filterStatus);
+
+  // Confirmar, falta, cancelar avisando, lembrete, conversa e excluir: o mesmo
+  // código (e as mesmas regras) da aba Agendamentos.
+  const actions = useAppointmentActions({
+    professionalId,
+    settings,
+    presenceLinks,
+    todayISO,
+    placeMsgOf: placeMsgOfAppt,
+    onChanged: patchAppt,
+  });
+
+  // A cor de cada bloco de agendamento.
+  const tints = useMemo(() => serviceTints(services), [services]);
+  const paintOf = (a: Appointment): Paint => ({
+    'data-kind': appointmentKind(a, receptionEnabled),
+    ...(colorBy === 'service' ? { 'data-tint': appointmentTint(a, tints), 'data-state': a.status } : {}),
+  });
+  const serviceLabelOf = (a: Appointment): string =>
+    formatServiceNames(resolveAppointmentServices(a, services)) || a.service?.name || 'Serviço';
+  /** Os pontinhos de um dia nos calendários pequenos (até três), na mesma régua de cores da grade. */
+  const marksOf = (iso: string): DayMark[] => {
+    const list = activeOf(apptByDate[iso]);
+    const hasTask = (taskByDate[iso] || []).some(t => !t.done);
+    // Com a legenda em "Cancelados" a grade mostra os cancelados: os pontinhos acompanham.
+    const includeCancelled = filterStatus === 'cancelled';
+    return colorBy === 'service'
+      ? dayServiceMarks(list, tints, { hasTask, includeCancelled })
+      : dayMarks(list, { receptionEnabled, hasTask, includeCancelled }).map(kind => ({ kind }));
+  };
+
+  // Produtos que saíram na comanda de cada atendimento (vendas com vínculo).
+  const comandaByAppt = useMemo(() => {
+    const map = new Map<string, ProductSale[]>();
+    for (const sale of productSales) {
+      if (!sale.appointment_id) continue;
+      const list = map.get(sale.appointment_id) ?? [];
+      list.push(sale);
+      map.set(sale.appointment_id, list);
+    }
+    return map;
+  }, [productSales]);
 
   // ---- ações de tarefa ----
   const moveTask = async (id: string, iso: string) => {
@@ -286,28 +352,6 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
     setTasks(ts => ts.filter(t => t.id !== task.id));
     const res = await deleteTaskAction(professionalId, task.id);
     if (!res.success) setTasks(initialTasks); else router.refresh();
-  };
-
-  const removeAppt = async (apptId: string) => {
-    if (!confirm('Tem certeza que deseja excluir este agendamento?')) return;
-    const res = await deleteAppointmentAction(apptId, professionalId);
-    if (res.success) router.refresh();
-    else alert('Erro ao excluir agendamento.');
-  };
-
-  const editAppt = async (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => {
-    const res = await updateAppointmentAction(apptId, professionalId, patch);
-    if (res.success) {
-      if (res.appointment) {
-        setAppts(list => list.map(x => x.id === apptId ? { ...x, ...res.appointment } : x));
-      }
-      success('Agendamento atualizado!', 'As alterações foram salvas com sucesso.');
-      router.refresh();
-      return true;
-    } else {
-      error('Erro ao atualizar', res.error || 'Não foi possível salvar as alterações.');
-      return false;
-    }
   };
 
   // Move um agendamento (arrastado na grade) para nova data/horário, mantendo a
@@ -356,6 +400,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   };
 
   const title = useMemo(() => {
+    if (view === 'list') return 'Todos os agendamentos';
     if (view === 'year') return `${cursor.getFullYear()}`;
     if (view === 'month') return `${MONTHS[cursor.getMonth()]} de ${cursor.getFullYear()}`;
     if (view === 'day') return `${WEEKDAYS_SHORT[cursor.getDay()]}, ${cursor.getDate()} de ${MONTHS[cursor.getMonth()]}`;
@@ -365,25 +410,25 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
       : `${ws.getDate()} ${MONTHS[ws.getMonth()].slice(0, 3)} – ${we.getDate()} ${MONTHS[we.getMonth()].slice(0, 3)} ${we.getFullYear()}`;
   }, [view, cursor]);
 
-  /** Quantos agendamentos o período visível contém — alimenta a trilha mono
-   *  do header. É a resposta a "quantos hoje/nesta semana" sem contar na mão. */
-  const periodCount = useMemo(() => {
-    const inRange = (d: Date) => {
-      if (view === 'day') return isoOf(d) === isoOf(cursor);
-      if (view === 'week') {
-        const ws = startOfWeek(cursor);
-        return d >= ws && d <= addDays(ws, 6);
-      }
-      if (view === 'month') return d.getMonth() === cursor.getMonth() && d.getFullYear() === cursor.getFullYear();
-      return d.getFullYear() === cursor.getFullYear();
-    };
-    let n = 0;
-    for (const iso in apptByDate) {
-      const [y, mo, dd] = iso.split('-').map(Number);
-      if (inRange(new Date(y, mo - 1, dd))) n += activeOf(apptByDate[iso]).length;
-    }
-    return n;
-  }, [apptByDate, view, cursor, activeOf]);
+  /** Os agendamentos do período visível (dia, semana, mês ou ano; na Lista, todos). */
+  const periodAppointments = useMemo(() => {
+    if (view === 'list') return baseAppointments;
+    const day = isoOf(cursor);
+    const weekStart = isoOf(startOfWeek(cursor));
+    const weekEnd = isoOf(addDays(startOfWeek(cursor), 6));
+    const month = day.slice(0, 7);
+    const year = day.slice(0, 4);
+    return baseAppointments.filter(a => {
+      if (view === 'day') return a.date === day;
+      if (view === 'week') return a.date >= weekStart && a.date <= weekEnd;
+      if (view === 'month') return a.date.slice(0, 7) === month;
+      return a.date.slice(0, 4) === year;
+    });
+  }, [baseAppointments, view, cursor]);
+  /** Quantos há de cada situação no período: o número de cada botão da legenda. */
+  const statusCounts = useMemo(() => countByStatus(periodAppointments), [periodAppointments]);
+  /** Quantos a tela está mostrando agora — a trilha do topo responde "quantos hoje/nesta semana". */
+  const periodCount = filterStatus === 'all' ? statusCounts.all : statusCounts[filterStatus];
 
   const dropProps = (iso: string) => ({
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes(TASK_DND)) { e.preventDefault(); setDragOverISO(iso); } },
@@ -415,7 +460,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
       onStepMonth={(dir) => setMiniCursor(addMonths(miniCursor, dir))}
       today={today}
       selectedISO={isoOf(cursor)}
-      apptByDate={apptByDate}
+      marksOf={marksOf}
       onPickDay={pickDay}
       filterStatus={filterStatus} setFilterStatus={setFilterStatus}
       filterClient={filterClient} setFilterClient={setFilterClient}
@@ -425,8 +470,34 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
       showWeekends={showWeekends} setShowWeekends={setShowWeekends}
       showHolidays={showHolidays} setShowHolidays={setShowHolidays}
       showTasks={showTasks} setShowTasks={setShowTasks}
+      colorBy={colorBy} onColorBy={chooseColorBy}
     />
   );
+
+  // Legenda: os botões de situação filtram (e contam o período na tela); o
+  // resto explica as outras cores da grade.
+  const legendProps = {
+    counts: statusCounts,
+    filterStatus,
+    onFilter: setFilterStatus,
+    colorBy,
+    receptionEnabled,
+    showTasks,
+    showHolidays,
+    services,
+    tints,
+  };
+
+  // A ficha aberta lê o horário da cópia local: confirmou, remarcou ou marcou
+  // a chegada, ela mostra na hora. Com outra janela por cima (finalizar,
+  // editar, cancelar) a ficha sai da frente e volta quando a janela fecha.
+  const sheetAppt = sheetId ? appts.find(a => a.id === sheetId) ?? null : null;
+  const overlayOpen = !!finishing || !!editing || !!actions.cancelTarget;
+  const receptionHandlers = {
+    busyId: reception.busyId,
+    setArrived: (a: Appointment, v: boolean) => { void reception.setArrived(a, v); },
+    setClientConfirmed: (a: Appointment, v: boolean) => { void reception.setClientConfirmed(a, v); },
+  };
 
   const fabActions = [
     { label: 'Novo agendamento', icon: CalendarPlus, onClick: () => setQuickBook({ date: isoOf(view === 'day' ? cursor : today) }) },
@@ -446,44 +517,37 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
         <div className="flex-1 min-w-0 space-y-4">
           <div className="hidden lg:block space-y-4">
           {/* Topbar. O título ganhou a trilha mono de contexto acima e os
-              quatro botões de visão viraram um segmented retangular — antes
-              eram pílulas com uma cápsula deslizando entre elas. */}
+              botões de visão viraram um segmented retangular — antes eram
+              pílulas com uma cápsula deslizando entre elas. */}
           <div className="flex items-end justify-between gap-3 flex-wrap">
             <div className="min-w-0">
               <MonoTrail
                 items={[
                   'Agenda',
                   VIEW_LABEL[view],
-                  `${periodCount} agendamento${periodCount === 1 ? '' : 's'}`,
+                  view === 'list'
+                    ? `${baseAppointments.length} no total`
+                    : `${periodCount} agendamento${periodCount === 1 ? '' : 's'}`,
                 ]}
                 className="mb-1"
               />
-              <h2 className="text-h2 text-heading capitalize truncate">{title}</h2>
+              <h2 className={`text-h2 text-heading truncate ${view === 'list' ? '' : 'capitalize'}`}>{title}</h2>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSidebarOpen(true)}
-                className="lg:hidden"
-                leadingIcon={<SlidersHorizontal className="h-4 w-4" />}
-              >
-                Filtros
-                {hasFilters && <span className="status-dot text-[color:var(--color-signal)]" aria-label="filtros ativos" />}
-              </Button>
-
               {/* Contador de período: setas encostadas no "Hoje", numa moldura
-                  só — o mesmo controle do financeiro. */}
-              <div className="segmented">
-                <button onClick={() => step(-1)} aria-label="Período anterior">
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button onClick={jumpToday}>Hoje</button>
-                <button onClick={() => step(1)} aria-label="Próximo período">
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              </div>
+                  só — o mesmo controle do financeiro. Na Lista não há período. */}
+              {view !== 'list' && (
+                <div className="segmented">
+                  <button type="button" onClick={() => step(-1)} aria-label="Período anterior">
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button type="button" onClick={jumpToday}>Hoje</button>
+                  <button type="button" onClick={() => step(1)} aria-label="Próximo período">
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
 
               <Segmented
                 ariaLabel="Visão da agenda"
@@ -494,43 +558,15 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
                   { key: 'week', label: 'Semana' },
                   { key: 'month', label: 'Mês' },
                   { key: 'year', label: 'Ano' },
+                  { key: 'list', label: 'Lista' },
                 ]}
               />
             </div>
           </div>
 
-          {/* Legenda — as cores saem de STATUS_META, a mesma fonte que pinta os
-              blocos na grade. Enquanto eram hex escritos à mão aqui, a legenda
-              podia mentir sobre o que estava desenhado ao lado. */}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {(['confirmed', 'pending', 'completed', 'no_show'] as const).map((st) => {
-              const m = statusMeta(st);
-              return <StatusLabel key={st} tone={m.tone}>{m.label}</StatusLabel>;
-            })}
-            {receptionEnabled && <StatusLabel tone="signal">Chegou</StatusLabel>}
-            {/* "Livre" entra na legenda porque o tracejado agora SIGNIFICA algo
-                na grade — e um código só é código quando está explicado. */}
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 border-t border-dashed border-line-strong" aria-hidden />
-              <span className="mono-micro text-n-600">Bloqueado</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-px bg-[color:var(--color-signal)]" aria-hidden />
-              <span className="mono-micro text-n-600">Agora</span>
-            </span>
-            {showTasks && (
-              <span className="inline-flex items-center gap-1.5">
-                <NotebookPen className="h-3.5 w-3.5 text-wine-700" aria-hidden />
-                <span className="mono-micro text-n-600">Tarefa</span>
-              </span>
-            )}
-            {showHolidays && (
-              <span className="inline-flex items-center gap-1.5">
-                <PartyPopper className="h-3.5 w-3.5 text-wine-700" aria-hidden />
-                <span className="mono-micro text-n-600">Feriado</span>
-              </span>
-            )}
-          </div>
+          {/* Legenda — as cores saem dos mesmos tokens que pintam a grade, e os
+              botões de situação filtram. Na Lista a própria lista traz os dela. */}
+          {view !== 'list' && <AgendaLegend {...legendProps} />}
           </div>
 
           {/* CELULAR: mês + tira da semana (ou painel do mês), como um app de calendário. */}
@@ -542,26 +578,53 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
             mobileMonth={mobileMonth}
             onStepMonth={(dir) => setMobileMonth(addMonths(mobileMonth, dir))}
             countOf={(iso) => activeOf(apptByDate[iso]).length}
+            marksOf={marksOf}
             holidayMap={visibleHolidayMap}
             hasFilters={hasFilters}
             onOpenFilters={() => setSidebarOpen(true)}
             onPickDay={pickMobileDay}
             onToday={() => pickMobileDay(today)}
+            listOpen={view === 'list'}
+            onToggleList={() => { setMonthOpen(false); setView((v) => (v === 'list' ? 'day' : 'list')); }}
+            legend={<AgendaLegend {...legendProps} scroll />}
           />
 
           {view === 'day' && (
             <div onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} placeOfDay={placeOfDay} metaOf={metaOf} />
+            <DayView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onOpenAppt={(a: Appointment) => setSheetId(a.id)} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} placeOfDay={placeOfDay} metaOf={metaOf} paintOf={paintOf} serviceLabelOf={serviceLabelOf} />
             </div>
           )}
           {view === 'month' && (
-            <MonthView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} activeOf={activeOf} onSelectDay={setSelectedISO} dropProps={dropProps} dragOverISO={dragOverISO} metaOf={metaOf} />
+            <MonthView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onOpenAppt={(a: Appointment) => setSheetId(a.id)} dropProps={dropProps} dragOverISO={dragOverISO} metaOf={metaOf} paintOf={paintOf} />
           )}
           {view === 'week' && (
-            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} placeOfDay={placeOfDay} metaOf={metaOf} />
+            <WeekView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} blockByDate={blockByDate} lunchByWeekday={lunchByWeekday} workByWeekday={workByWeekday} extraByDate={extraByDate} activeOf={activeOf} onSelectDay={setSelectedISO} onOpenAppt={(a: Appointment) => setSheetId(a.id)} onQuickBook={(date: string, time?: string) => setQuickBook({ date, time })} onMoveAppt={moveAppt} showWeekends={showWeekends} placeOfDay={placeOfDay} metaOf={metaOf} paintOf={paintOf} />
           )}
           {view === 'year' && (
             <YearView cursor={cursor} today={today} apptByDate={apptByDate} taskByDate={taskByDate} holidayMap={visibleHolidayMap} activeOf={activeOf} onPickMonth={(m: number) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />
+          )}
+          {/* LISTA: a mesma lista da aba Agendamentos (busca, data, situações
+              com contagem, cancelados, lixeira, novo agendamento completo),
+              sem sair da Agenda. É o mesmo componente, não uma cópia. */}
+          {view === 'list' && (
+            <AppointmentsList
+              embedded
+              onBack={() => setView('day')}
+              initialAppointments={baseAppointments}
+              professionalId={professionalId}
+              settings={settings ?? null}
+              services={services}
+              clients={clients}
+              products={products}
+              productSales={productSales}
+              presenceLinks={presenceLinks}
+              locations={locations}
+              availabilityRules={availabilityRules}
+              extraDays={extraDays}
+              statusFilter={filterStatus}
+              onStatusFilterChange={(v) => setFilterStatus(v as 'all' | AppointmentStatus)}
+              onAppointmentChanged={patchAppt}
+            />
           )}
         </div>
       </div>
@@ -573,7 +636,7 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
           <aside className="relative w-[88%] max-w-xs h-full bg-bg overflow-y-auto scroll-touch p-4 shadow-lg animate-slide-right">
             <div className="flex items-center justify-between mb-4">
               <p className="text-h3 text-heading">Filtros e opções</p>
-              <Button variant="ghost" size="sm" iconOnly aria-label="Fechar filtros" onClick={() => setSidebarOpen(false)} leadingIcon={<X className="h-5 w-5" />} />
+              <Button type="button" variant="ghost" size="sm" iconOnly aria-label="Fechar filtros" onClick={() => setSidebarOpen(false)} leadingIcon={<X className="h-5 w-5" />} />
             </div>
             {sidebar}
           </aside>
@@ -590,35 +653,81 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
           tasks={taskByDate[selectedISO] || []}
           holiday={holidayMap[selectedISO]}
           blocks={blockByDate[selectedISO] || []}
-          reminderTemplate={reminderTemplate}
-          services={services}
+          extra={extraByDate[selectedISO]}
+          lunch={extraByDate[selectedISO] ? extraByDate[selectedISO].lunch : lunchByWeekday[new Date(`${selectedISO}T12:00:00`).getDay()]}
           dayPlace={placeOfDay(selectedISO)}
           placeOfAppt={placeOfAppt}
-          placeMsgOfAppt={placeMsgOfAppt}
-          placeIdOn={placeIdOn}
           onClose={() => setSelectedISO(null)}
           onAddTask={addTask}
           onToggleTask={toggleT}
           onRemoveTask={removeT}
-          onRemoveAppt={removeAppt}
-          onEditAppt={editAppt}
+          onOpenAppt={(a) => setSheetId(a.id)}
+          onEditAppt={setEditing}
           onFinishAppt={setFinishing}
           onQuickBook={(iso: string) => { setSelectedISO(null); setQuickBook({ date: iso }); }}
           metaOf={metaOf}
-          reception={dayReception}
+          paintOf={paintOf}
+          serviceLabelOf={serviceLabelOf}
+          actions={actions}
+          receptionOn={receptionEnabled}
+          todayISO={todayISO}
+          reception={receptionHandlers}
         />
       )}
 
-      {/* Depois do painel do dia no DOM: abre por cima dele. */}
+      {/* Depois do painel do dia no DOM: tudo daqui para baixo abre por cima dele. */}
+      <AppointmentSheet
+        appointment={overlayOpen ? null : sheetAppt}
+        onClose={() => setSheetId(null)}
+        services={services}
+        comanda={sheetAppt ? comandaByAppt.get(sheetAppt.id) : undefined}
+        placeName={sheetAppt ? placeOfAppt(sheetAppt) : null}
+        placeIsUnusual={!!sheetAppt && !!placeOfDay(sheetAppt.date) && placeOfAppt(sheetAppt) !== placeOfDay(sheetAppt.date)}
+        receptionOn={receptionEnabled}
+        todayISO={todayISO}
+        actions={actions}
+        reception={receptionHandlers}
+        onEdit={setEditing}
+        onFinish={setFinishing}
+      />
+
       <FinishAppointmentModal
-        key={finishing?.id ?? 'fechada'}
+        key={`finalizar:${finishing?.id ?? ''}`}
         appointment={finishing}
         onClose={() => setFinishing(null)}
         professionalId={professionalId}
         services={services}
         products={products}
         origin="Agenda"
-        onChanged={(id, patch) => setAppts(list => list.map(x => (x.id === id ? { ...x, ...patch } : x)))}
+        onChanged={(id, patch) => {
+          patchAppt(id, patch);
+          // Finalizou a partir da ficha: ela fecha, e o bloco na grade já mostra o resultado.
+          if (patch.status === 'completed') setSheetId(null);
+        }}
+      />
+
+      {/* Editar e cancelar: as mesmas janelas da aba Agendamentos. */}
+      <EditAppointmentModal
+        key={`editar:${editing?.id ?? ''}`}
+        appointment={editing}
+        onClose={() => setEditing(null)}
+        professionalId={professionalId}
+        services={services}
+        placeIdOn={placeIdOn}
+        placeNameOf={(id) => (multiPlace && id ? resolveLocation(id, locations)?.name ?? null : null)}
+        origin="Agenda"
+        onSaved={patchAppt}
+        comandaSaleIds={editing ? (comandaByAppt.get(editing.id) ?? []).map(s => s.id) : []}
+      />
+      <CancelAppointmentDialog
+        key={`cancelar:${actions.cancelTarget?.id ?? ''}`}
+        appointment={actions.cancelTarget}
+        busy={!!actions.cancelTarget && actions.busyId === actions.cancelTarget.id}
+        onClose={actions.closeCancel}
+        onConfirm={(app, reason) => {
+          void actions.cancelWithNotice(app, reason).then((ok) => { if (ok) setSheetId(null); });
+        }}
+        origin="Agenda"
       />
 
       {quickBook && (
@@ -636,11 +745,113 @@ export const AgendaCalendar: React.FC<AgendaCalendarProps> = ({
   );
 };
 
+/* ---------------- LEGENDA (também filtra por situação) ---------------- */
+const STATUS_CHIP_LABEL: Record<'all' | AppointmentStatus, string> = {
+  all: 'Todos', pending: 'Pendentes', confirmed: 'Confirmados', completed: 'Finalizados', no_show: 'Faltas', cancelled: 'Cancelados',
+};
+
+/** Um quadradinho da cor do tipo, com o ícone dele, e a palavra ao lado. */
+const LegendSwatch: React.FC<{ kind: AgendaKind; label?: string; hatch?: boolean }> = ({ kind, label, hatch }) => {
+  const Icon = KIND_ICON[kind];
+  return (
+    <span className="ag inline-flex items-center gap-1.5 shrink-0" data-kind={kind}>
+      <span className={`ag-block ${hatch ? 'ag-hatch' : ''} inline-flex h-5 w-5 items-center justify-center rounded-md`} aria-hidden>
+        <Icon className="h-3 w-3" />
+      </span>
+      <span className="mono-micro text-n-600 whitespace-nowrap">{label ?? KIND_LABEL[kind]}</span>
+    </span>
+  );
+};
+
+const AgendaLegend: React.FC<{
+  counts: StatusCounts;
+  filterStatus: 'all' | AppointmentStatus;
+  onFilter: (v: 'all' | AppointmentStatus) => void;
+  colorBy: AgendaColorBy;
+  receptionEnabled: boolean;
+  showTasks: boolean;
+  showHolidays: boolean;
+  services: Service[];
+  tints: Record<string, number>;
+  /** Celular: uma linha só, que rola de lado. */
+  scroll?: boolean;
+}> = ({ counts, filterStatus, onFilter, colorBy, receptionEnabled, showTasks, showHolidays, services, tints, scroll }) => {
+  const byStatus = colorBy === 'status';
+  const row = scroll ? 'flex items-center gap-1.5 shrink-0' : 'flex flex-wrap items-center gap-x-1.5 gap-y-1';
+  const swatches = scroll ? 'flex items-center gap-3 shrink-0 pl-2' : 'flex flex-wrap items-center gap-x-4 gap-y-2';
+  return (
+    <div className={scroll ? 'flex items-center overflow-x-auto scrollbar-none px-3 pb-1' : 'space-y-2.5'}>
+      {/* Situações: cada botão mostra quantos há no período e filtra a grade. */}
+      <div role="group" aria-label="Filtrar por situação" className={row}>
+        {(['all', ...STATUS_ORDER] as const).map((st) => {
+          const on = filterStatus === st;
+          const Icon = st === 'all' ? null : KIND_ICON[st];
+          return (
+            <button
+              key={st}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onFilter(on ? 'all' : st)}
+              data-kind={st === 'all' ? undefined : st}
+              className="ag shrink-0 inline-flex items-center h-11 lg:h-9 rounded-full focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wine-700"
+            >
+              <span className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-caption font-semibold whitespace-nowrap transition-ui ${
+                !on ? 'bg-surface text-n-600 border-line hover:bg-n-50'
+                : st === 'all' || !byStatus ? 'bg-wine-700 text-white border-wine-700'
+                : 'ag-block'
+              }`}>
+                {/* Por situação, o ponto é a cor do bloco; por serviço, a cor
+                    diz o serviço e a situação fica no ícone. */}
+                {Icon && (byStatus
+                  ? <span className="ag-dot h-2 w-2 rounded-full" aria-hidden />
+                  : <Icon className="h-3.5 w-3.5" aria-hidden />)}
+                {STATUS_CHIP_LABEL[st]}
+                <span className="num opacity-70">{counts[st]}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* O que mais aparece na grade, cada coisa com a sua cor. */}
+      <div className={swatches} role="group" aria-label="Legenda das cores">
+        {receptionEnabled && byStatus && <LegendSwatch kind="arrived" />}
+        {showTasks && <LegendSwatch kind="task" label="Tarefas e lembretes" />}
+        <LegendSwatch kind="break" hatch />
+        <LegendSwatch kind="block" hatch />
+        <LegendSwatch kind="extra" />
+        <span className="inline-flex items-center gap-1.5 shrink-0">
+          <span className="w-3 h-px bg-[color:var(--color-signal)]" aria-hidden />
+          <span className="mono-micro text-n-600">Agora</span>
+        </span>
+        {showHolidays && (
+          <span className="inline-flex items-center gap-1.5 shrink-0">
+            <PartyPopper className="h-3.5 w-3.5 text-wine-700" aria-hidden />
+            <span className="mono-micro text-n-600">Feriado</span>
+          </span>
+        )}
+      </div>
+
+      {/* Cor por serviço: qual cor é qual serviço. */}
+      {!byStatus && (
+        <div className={swatches} role="group" aria-label="Cor de cada serviço">
+          {services.filter(s => s.is_active).map((s) => (
+            <span key={s.id} className="ag inline-flex items-center gap-1.5 shrink-0" data-tint={tints[s.id]}>
+              <span className="ag-block inline-block h-4 w-4 rounded-md" aria-hidden />
+              <span className="mono-micro text-n-600 whitespace-nowrap">{s.name}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* ---------------- PAINEL LATERAL (mini-calendário + filtros + opções) ---------------- */
 const MINI_WEEKDAYS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
 /** Rótulo da visão na trilha mono do header. */
-const VIEW_LABEL: Record<string, string> = { day: 'Dia', week: 'Semana', month: 'Mês', year: 'Ano' };
+const VIEW_LABEL: Record<string, string> = { day: 'Dia', week: 'Semana', month: 'Mês', year: 'Ano', list: 'Lista' };
 
 const Toggle: React.FC<{ checked: boolean; onChange: (v: boolean) => void; label: string }> = ({ checked, onChange, label }) => (
   <button
@@ -680,7 +891,8 @@ interface AgendaSidebarProps {
   onStepMonth: (dir: 1 | -1) => void;
   today: Date;
   selectedISO: string;
-  apptByDate: Record<string, Appointment[]>;
+  /** Os pontinhos de cada dia (o que há nele, por tipo ou por serviço). */
+  marksOf: (iso: string) => DayMark[];
   onPickDay: (d: Date) => void;
   filterStatus: 'all' | AppointmentStatus;
   setFilterStatus: (v: 'all' | AppointmentStatus) => void;
@@ -695,13 +907,15 @@ interface AgendaSidebarProps {
   showWeekends: boolean; setShowWeekends: (v: boolean) => void;
   showHolidays: boolean; setShowHolidays: (v: boolean) => void;
   showTasks: boolean; setShowTasks: (v: boolean) => void;
+  colorBy: AgendaColorBy; onColorBy: (v: AgendaColorBy) => void;
 }
 
 const AgendaSidebar: React.FC<AgendaSidebarProps> = ({
-  miniCursor, onStepMonth, today, selectedISO, apptByDate, onPickDay,
+  miniCursor, onStepMonth, today, selectedISO, marksOf, onPickDay,
   filterStatus, setFilterStatus, filterClient, setFilterClient, filterService, setFilterService,
   clients, services, hasFilters, onClearFilters,
   showWeekends, setShowWeekends, showHolidays, setShowHolidays, showTasks, setShowTasks,
+  colorBy, onColorBy,
 }) => {
   const [advOpen, setAdvOpen] = useState(true);
   const gridStart = startOfWeek(startOfMonth(miniCursor));
@@ -727,7 +941,7 @@ const AgendaSidebar: React.FC<AgendaSidebarProps> = ({
             const inMonth = d.getMonth() === miniCursor.getMonth();
             const isToday = sameDay(d, today);
             const isSelected = iso === selectedISO;
-            const has = (apptByDate[iso] || []).some(a => a.status !== 'cancelled');
+            const marks = marksOf(iso);
             return (
               <button
                 key={i}
@@ -742,10 +956,13 @@ const AgendaSidebar: React.FC<AgendaSidebarProps> = ({
                   : inMonth ? 'text-ink hover:bg-n-100' : 'text-n-400'}`}
                 >
                   {d.getDate()}
-                  {/* Ponto de "tem agendamento": 3px, e ele é o resumo do mês
-                      inteiro — por isso fica no vinho da marca, não em signal,
-                      que está reservado ao "agora". */}
-                  {has && !isToday && <span className="absolute bottom-0 h-[3px] w-[3px] rounded-full bg-wine-700" aria-hidden />}
+                  {/* Pontinhos do dia: um por tipo de coisa que há nele, na
+                      mesma cor da grade (pendente, confirmado, lembrete…). */}
+                  {marks.length > 0 && !isToday && (
+                    <span className="absolute bottom-0 flex gap-px" aria-hidden>
+                      {marks.map((m) => <span key={`${m.kind}-${m.tint ?? ''}`} className="ag ag-dot h-[3px] w-[3px] rounded-full" data-kind={m.kind} data-tint={m.tint} />)}
+                    </span>
+                  )}
                 </span>
               </button>
             );
@@ -795,6 +1012,27 @@ const AgendaSidebar: React.FC<AgendaSidebarProps> = ({
           </div>
         )}
       </div>
+
+      {/* Cores dos agendamentos: pela situação (padrão) ou pelo serviço. */}
+      <div className="space-y-2">
+        <p className="mono-micro text-n-500">Cores dos agendamentos</p>
+        <Segmented
+          ariaLabel="Cores dos agendamentos"
+          value={colorBy}
+          onChange={onColorBy}
+          items={[
+            { key: 'status', label: 'Situação' },
+            { key: 'service', label: 'Serviço' },
+          ]}
+          // Com "!": a regra .segmented > button (fora de camada) fixa flex: none e venceria a utilitária.
+          className="w-full [&>button]:flex-1!"
+        />
+        <p className="text-caption text-n-500">
+          {colorBy === 'status'
+            ? 'Cada cor diz em que pé está o horário: pendente, confirmado, finalizado ou falta.'
+            : 'Cada serviço tem a sua cor. A situação aparece no ícone do bloco; pendente fica com o contorno tracejado.'}
+        </p>
+      </div>
     </div>
   );
 };
@@ -806,9 +1044,10 @@ const TaskChip: React.FC<{ task: Task; onOpen?: () => void; compact?: boolean }>
     onDragStart={(e) => { e.dataTransfer.setData(TASK_DND, task.id); e.dataTransfer.effectAllowed = 'move'; }}
     onClick={(e) => { e.stopPropagation(); onOpen?.(); }}
     title={task.content}
-    className={`group/task flex items-center gap-1 rounded-chip border px-1.5 py-0.5 cursor-grab active:cursor-grabbing bg-wine-50 border-wine-100 text-wine-700 ${task.done ? 'opacity-50 line-through' : ''}`}
+    data-kind="task"
+    className={`ag ag-block group/task flex items-center gap-1 rounded-chip px-1.5 py-0.5 cursor-grab active:cursor-grabbing ${task.done ? 'opacity-50 line-through' : ''}`}
   >
-    <GripVertical className="h-4 w-4 shrink-0 opacity-40" aria-hidden />
+    <NotebookPen className="h-3.5 w-3.5 shrink-0" aria-hidden />
     <span className={`truncate text-micro font-semibold ${compact ? 'max-w-full' : ''}`}>
       {task.due_time ? `${task.due_time.substring(0, 5)} ` : ''}{task.content}
     </span>
@@ -816,7 +1055,7 @@ const TaskChip: React.FC<{ task: Task; onOpen?: () => void; compact?: boolean }>
 );
 
 /* ---------------- MÊS ---------------- */
-const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, activeOf, onSelectDay, dropProps, dragOverISO, metaOf }) => {
+const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, extraByDate, activeOf, onSelectDay, onOpenAppt, dropProps, dragOverISO, metaOf, paintOf }) => {
   const gridStart = startOfWeek(startOfMonth(cursor));
   const days = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
   return (
@@ -835,6 +1074,7 @@ const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holid
           const appts = activeOf(apptByDate[iso]);
           const dayTasks: Task[] = taskByDate[iso] || [];
           const hasBlock = (blockByDate[iso] || []).length > 0;
+          const isExtra = !!(extraByDate || {})[iso];
           const isSunday = day.getDay() === 0;
           const isDragOver = dragOverISO === iso;
           return (
@@ -849,22 +1089,30 @@ const MonthView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holid
                 {appts.length > 0 && <span className="mono-micro text-wine-700 border border-wine-200 bg-wine-50 rounded-badge px-1.5 py-0.5">{appts.length}</span>}
               </div>
               {holiday && <div className="mt-1 flex items-center gap-1 text-micro font-semibold text-wine-700 truncate"><PartyPopper className="h-4 w-4 shrink-0" aria-hidden /><span className="truncate">{holiday.name}</span></div>}
-              {hasBlock && !holiday && <div className="mt-1 text-micro font-semibold text-n-500 truncate">Bloqueio</div>}
+              {isExtra && <div className="ag ag-text mt-1 flex items-center gap-1 text-micro font-semibold truncate" data-kind="extra"><CalendarPlus className="h-3.5 w-3.5 shrink-0" aria-hidden /><span className="truncate">Dia extra</span></div>}
+              {hasBlock && !holiday && <div className="ag ag-text mt-1 flex items-center gap-1 text-micro font-semibold truncate" data-kind="block"><Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /><span className="truncate">Bloqueio</span></div>}
               <div className="mt-1 space-y-1">
                 {appts.slice(0, 2).map((a: Appointment) => {
                   const m: StatusMeta = metaOf(a);
                   return (
-                    <div key={a.id} className={`flex items-center gap-1 truncate rounded-badge border overflow-hidden ${m.block}`}>
-                      <span className={`w-[3px] self-stretch shrink-0 ${m.bar}`} aria-hidden />
-                      <span className="mono-micro truncate px-1 py-0.5">
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={(e) => { e.stopPropagation(); onOpenAppt(a); }}
+                      title={`${a.client_name} · ${m.label}`}
+                      {...paintOf(a)}
+                      className="ag ag-block flex w-full items-center gap-1 truncate rounded-badge overflow-hidden text-left focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wine-700"
+                    >
+                      <span className="ag-bar w-[3px] self-stretch shrink-0" aria-hidden />
+                      <span className="ag-name mono-micro truncate px-1 py-0.5">
                         {a.start_time.substring(0, 5)} {a.client_name.split(' ')[0]}
                       </span>
-                    </div>
+                    </button>
                   );
                 })}
                 {appts.length > 2 && <div className="text-micro font-semibold text-n-500 pl-1">+{appts.length - 2} agendamentos</div>}
                 {dayTasks.slice(0, 2).map((t) => <TaskChip key={t.id} task={t} onOpen={() => onSelectDay(iso)} compact />)}
-                {dayTasks.length > 2 && <div className="text-micro font-semibold text-wine-700 pl-1">+{dayTasks.length - 2} tarefas</div>}
+                {dayTasks.length > 2 && <div className="ag ag-text text-micro font-semibold pl-1" data-kind="task">+{dayTasks.length - 2} tarefas</div>}
               </div>
             </div>
           );
@@ -915,7 +1163,7 @@ const OffHoursBands: React.FC<{ ranges: [number, number][]; yOf: (m: number) => 
   </>
 );
 
-const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, placeOfDay, metaOf }) => {
+const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onOpenAppt, onQuickBook, onMoveAppt, placeOfDay, metaOf, paintOf, serviceLabelOf }) => {
   const iso = isoOf(cursor);
   const isToday = sameDay(cursor, today);
   const holiday = holidayMap[iso];
@@ -1013,11 +1261,18 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
             <p className="num text-caption text-n-500">{appts.length} {appts.length === 1 ? 'agendamento' : 'agendamentos'}</p>
           </div>
         </div>
-        {holiday && (
-          <span className="inline-flex items-center gap-1.5 mono-micro text-wine-700 bg-wine-50 border border-wine-200 px-2 py-1 rounded-badge">
-            <PartyPopper className="h-4 w-4" aria-hidden /> {holiday.name}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {holiday && (
+            <span className="inline-flex items-center gap-1.5 mono-micro text-wine-700 bg-wine-50 border border-wine-200 px-2 py-1 rounded-badge">
+              <PartyPopper className="h-4 w-4" aria-hidden /> {holiday.name}
+            </span>
+          )}
+          {/* Tocar num bloco abre a ficha daquele horário; o dia inteiro
+              (tarefas, lembretes e todos os horários em fila) abre por aqui. */}
+          <Button type="button" variant="ghost" size="sm" onClick={() => onSelectDay(iso)} leadingIcon={<NotebookPen className="h-4 w-4" />}>
+            Tarefas e resumo do dia
+          </Button>
+        </div>
       </div>
 
       {/* Tarefas sem horário */}
@@ -1028,17 +1283,17 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
       )}
 
       {extra?.work && !fullDayBlock && (
-        <div className="mx-5 my-4 flex items-center gap-2 text-body-sm text-ink bg-wine-50 rounded-chip px-3 py-2.5">
-          <CalendarPlus className="h-5 w-5 shrink-0 text-wine-700" aria-hidden />
+        <div className="ag ag-block mx-5 my-4 flex items-center gap-2 text-body-sm rounded-chip px-3 py-2.5" data-kind="extra">
+          <CalendarPlus className="h-5 w-5 shrink-0" aria-hidden />
           <span>
-            <strong className="font-semibold text-heading">Dia extra</strong> — agenda aberta só nesta data, das {hhmmOf(extra.work.start)} às {hhmmOf(extra.work.end)}.
+            <strong className="font-semibold">Dia extra</strong> — agenda aberta só nesta data, das {hhmmOf(extra.work.start)} às {hhmmOf(extra.work.end)}.
           </span>
         </div>
       )}
 
       {fullDayBlock && (
-        <div className="mx-5 my-4 flex items-center gap-2 text-body-sm text-danger border border-line rounded-chip px-3 py-2.5">
-          <Clock className="h-5 w-5 shrink-0" aria-hidden /> Dia bloqueado{fullDayBlock.reason ? ` — ${fullDayBlock.reason}` : ' (dia inteiro)'}
+        <div className="ag ag-block ag-hatch mx-5 my-4 flex items-center gap-2 text-body-sm font-semibold rounded-chip px-3 py-2.5" data-kind="block">
+          <Lock className="h-5 w-5 shrink-0" aria-hidden /> Dia bloqueado{fullDayBlock.reason ? ` — ${fullDayBlock.reason}` : ' (dia inteiro)'}
         </div>
       )}
 
@@ -1124,24 +1379,25 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
               })}
               <div className="absolute left-0 right-0 border-t border-line pointer-events-none" style={{ top: yOf(endHour * 60) }} />
 
-              {/* Horário de almoço (cinza claro) — sempre visível, atrás dos agendamentos */}
+              {/* Intervalo (turquesa listrado) — sempre visível, atrás dos agendamentos */}
               {lunch && (
                 <div
-                  className="absolute left-1 right-1 rounded-chip bg-n-100 border border-line px-2 py-0.5 overflow-hidden pointer-events-none"
+                  data-kind="break"
+                  className="ag ag-block ag-hatch absolute left-1 right-1 rounded-chip px-2 py-0.5 overflow-hidden pointer-events-none"
                   style={{ top: yOf(tmin(lunch.start)), height: Math.max((tmin(lunch.end) - tmin(lunch.start)) * PXM, 16) }}
                 >
-                  <p className="num flex items-center gap-1 text-micro font-semibold text-n-500 truncate">
-                    <UtensilsCrossed className="h-4 w-4 shrink-0" aria-hidden /> Almoço · {lunch.start.substring(0, 5)}–{lunch.end.substring(0, 5)}
+                  <p className="num flex items-center gap-1 text-micro font-semibold truncate">
+                    <Coffee className="h-3.5 w-3.5 shrink-0" aria-hidden /> Intervalo · {lunch.start.substring(0, 5)}–{lunch.end.substring(0, 5)}
                   </p>
                 </div>
               )}
 
-              {/* Bloqueios de horário */}
+              {/* Bloqueios de horário (grafite listrado) */}
               {timedBlocks.map((b, i) => (
-                <div key={`b${i}`} className="absolute rounded-badge bg-n-25 line-dashed left-1 right-1 px-2 py-0.5 overflow-hidden pointer-events-none"
+                <div key={`b${i}`} data-kind="block" className="ag ag-block ag-hatch absolute rounded-chip left-1 right-1 px-2 py-0.5 overflow-hidden pointer-events-none"
                   style={{ top: yOf(tmin(b.start_time!)), height: Math.max((tmin(b.end_time!) - tmin(b.start_time!)) * PXM, 16) }}>
-                  <p className="num flex items-center gap-1 text-micro font-semibold text-n-600 truncate">
-                    <Lock className="h-4 w-4 shrink-0" aria-hidden /> {b.reason || 'Bloqueado'} · {b.start_time!.substring(0, 5)}–{b.end_time!.substring(0, 5)}
+                  <p className="num flex items-center gap-1 text-micro font-semibold truncate">
+                    <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden /> {b.reason || 'Bloqueado'} · {b.start_time!.substring(0, 5)}–{b.end_time!.substring(0, 5)}
                   </p>
                 </div>
               ))}
@@ -1164,6 +1420,8 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
               {/* Agendamentos */}
               {placed.map(({ a, s, e, lane }) => {
                 const m: StatusMeta = metaOf(a);
+                const paint: Paint = paintOf(a);
+                const KindIcon = KIND_ICON[paint['data-kind']];
                 const widthPct = 100 / laneCount;
                 const height = Math.max((e - s) * PXM, 22);
                 const off = isOffHours(work, s, e);
@@ -1172,10 +1430,12 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
                     key={a.id}
                     draggable
                     onDragStart={(e) => apptDragStart(e, a.id)}
-                    onClick={() => onSelectDay(iso)}
-                    title={off ? 'Fora do expediente · arraste para reagendar · clique para ver' : 'Arraste para reagendar · clique para ver'}
+                    onClick={() => onOpenAppt(a)}
+                    title={`${m.label}${off ? ' · fora do expediente' : ''} · toque para abrir · arraste para reagendar`}
+                    aria-label={`${a.client_name}, ${a.start_time.substring(0, 5)} às ${a.end_time.substring(0, 5)}, ${serviceLabelOf(a)}, ${m.label}`}
                     data-status={a.status}
-                    className={`appt-block group absolute z-10 text-left rounded-badge border overflow-hidden cursor-grab active:cursor-grabbing transition-transform active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wine-700 flex ${m.block}`}
+                    {...paint}
+                    className="ag ag-block appt-block group absolute z-10 text-left rounded-[10px] overflow-hidden cursor-grab active:cursor-grabbing transition-transform active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wine-700 flex"
                     style={{
                       top: yOf(s) + 1,
                       height: height - 2,
@@ -1183,29 +1443,30 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
                       width: `calc(${widthPct}% - 8px)`,
                     }}
                   >
-                    {/* A cor do status mora NESTA barra de 3px. O bloco em si é
-                        neutro — com um fundo pastel por status, um dia cheio
-                        virava mosaico e nada se destacava. */}
-                    <span className={`max-lg:hidden w-[3px] shrink-0 ${m.bar}`} aria-hidden />
+                    {/* A cor diz o tipo: fundo claro do tom, barra viva na
+                        aresta e o ícone da situação ao lado do horário. */}
+                    <span className="ag-bar w-1 shrink-0" aria-hidden />
                     {/* Abaixo de 40px (um atendimento de 30min ocupa ~28px) o
                         bloco COLAPSA para uma linha: nome à esquerda, horário à
                         direita. Empilhado, a segunda linha era cortada no meio
                         e o que sumia era justamente o nome da cliente. */}
                     {height < 40 ? (
-                      <span className="min-w-0 flex-1 px-2 flex items-center gap-2">
-                        <span className="text-micro font-semibold truncate leading-tight">{a.client_name}</span>
-                        {off && <Moon className="h-3.5 w-3.5 shrink-0 text-warning" aria-label="Fora do expediente" />}
-                        <span className="mono-micro text-n-500 ml-auto shrink-0">{a.start_time.substring(0, 5)}</span>
+                      <span className="min-w-0 flex-1 px-2 flex items-center gap-1.5">
+                        <KindIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span className="ag-name text-micro font-semibold truncate leading-tight">{a.client_name}</span>
+                        {off && <Moon className="h-3.5 w-3.5 shrink-0" aria-label="Fora do expediente" />}
+                        <span className="mono-micro ml-auto shrink-0 opacity-80">{a.start_time.substring(0, 5)}</span>
                       </span>
                     ) : (
                       <span className="min-w-0 flex-1 px-2 py-1">
-                        <GripVertical className="absolute right-0.5 top-0.5 h-4 w-4 opacity-0 group-hover:opacity-40 transition-opacity" aria-hidden />
-                        <span className="mono-micro text-n-500 flex items-center gap-1.5 leading-tight">
+                        <GripVertical className="max-lg:hidden absolute right-0.5 top-0.5 h-4 w-4 opacity-0 group-hover:opacity-40 transition-opacity" aria-hidden />
+                        <span className="mono-micro flex items-center gap-1 leading-tight opacity-90">
+                          <KindIcon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                           {a.start_time.substring(0, 5)}–{a.end_time.substring(0, 5)}
-                          {off && <span className="inline-flex items-center gap-0.5 font-sans font-semibold text-warning"><Moon className="h-3.5 w-3.5" aria-hidden /> Fora do expediente</span>}
+                          {off && <span className="inline-flex items-center gap-0.5 font-sans font-semibold"><Moon className="h-3.5 w-3.5" aria-hidden /> Fora do expediente</span>}
                         </span>
-                        <span className="text-caption font-semibold truncate leading-tight block">{a.client_name}</span>
-                        {height > 60 && <span className="mono-micro text-n-500 truncate block">{a.service?.name}{a.service_ids && a.service_ids.length > 1 ? ` +${a.service_ids.length - 1}` : ''}</span>}
+                        <span className="ag-name text-caption font-semibold truncate leading-tight block">{a.client_name}</span>
+                        {height > 60 && <span className="mono-micro truncate block opacity-80">{serviceLabelOf(a)} · {m.label}</span>}
                       </span>
                     )}
                   </button>
@@ -1219,7 +1480,8 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
                   <div
                     key={`task-${t.id}`}
                     onClick={(e) => { e.stopPropagation(); onSelectDay(iso); }}
-                    className={`absolute z-10 left-1 right-1 flex items-center gap-1.5 rounded-chip border px-2 py-1 cursor-pointer shadow-xs bg-wine-50 border-wine-100 text-wine-700 ${t.done ? 'opacity-50 line-through' : ''}`}
+                    data-kind="task"
+                    className={`ag ag-block absolute z-10 left-1 right-1 flex items-center gap-1.5 rounded-chip px-2 py-1 cursor-pointer shadow-xs ${t.done ? 'opacity-50 line-through' : ''}`}
                     style={{
                       top: yOf(taskMin),
                       height: Math.max(HOUR_H * 0.4, 22),
@@ -1251,13 +1513,14 @@ const DayView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holiday
 /* ---------------- CELULAR: cabeçalho de app de calendário ---------------- */
 const WEEKDAY_INITIALS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 
-/** Um dia da tira/painel: número num disco, ponto embaixo se há agendamento.
+/** Um dia da tira/painel: número num disco e, embaixo, um pontinho para cada
+ *  tipo de coisa que há no dia (pendente, confirmado, lembrete…), na cor da grade.
  *  Escopo de módulo (ver NavItem em Sidebar): dentro do componente seria
  *  um tipo novo a cada render. */
 const MobileDayCell: React.FC<{
-  d: Date; selected: boolean; isToday: boolean; dim?: boolean; count: number; holiday?: boolean;
+  d: Date; selected: boolean; isToday: boolean; dim?: boolean; count: number; marks: DayMark[]; holiday?: boolean;
   onPick: (d: Date) => void;
-}> = ({ d, selected, isToday, dim, count, holiday, onPick }) => (
+}> = ({ d, selected, isToday, dim, count, marks, holiday, onPick }) => (
   <button
     type="button"
     onClick={() => onPick(d)}
@@ -1268,7 +1531,9 @@ const MobileDayCell: React.FC<{
     <span className={`num inline-flex h-9 w-9 items-center justify-center rounded-full text-body-sm font-semibold transition-ui ${
       selected ? 'bg-wine-700 text-white' : isToday ? 'text-wine-700 ring-1 ring-wine-300' : dim ? 'text-n-300' : holiday ? 'text-wine-600' : 'text-heading'
     }`}>{d.getDate()}</span>
-    <span className={`h-1 w-1 rounded-full ${count > 0 ? (dim ? 'bg-n-300' : 'bg-wine-500') : 'bg-transparent'}`} aria-hidden />
+    <span className={`flex h-1 items-center justify-center gap-0.5 ${dim ? 'opacity-40' : ''}`} aria-hidden>
+      {marks.map((m) => <span key={`${m.kind}-${m.tint ?? ''}`} className="ag ag-dot h-1 w-1 rounded-full" data-kind={m.kind} data-tint={m.tint} />)}
+    </span>
   </button>
 );
 
@@ -1277,10 +1542,15 @@ const MobileAgendaChrome: React.FC<{
   monthOpen: boolean; onToggleMonth: () => void;
   mobileMonth: Date; onStepMonth: (dir: 1 | -1) => void;
   countOf: (iso: string) => number;
+  marksOf: (iso: string) => DayMark[];
   holidayMap: Record<string, Holiday>;
   hasFilters: boolean; onOpenFilters: () => void;
   onPickDay: (d: Date) => void; onToday: () => void;
-}> = ({ cursor, today, monthOpen, onToggleMonth, mobileMonth, onStepMonth, countOf, holidayMap, hasFilters, onOpenFilters, onPickDay, onToday }) => {
+  /** A lista de agendamentos (com a busca) está aberta no lugar da grade. */
+  listOpen: boolean; onToggleList: () => void;
+  /** A legenda que filtra, numa linha que rola de lado. */
+  legend: React.ReactNode;
+}> = ({ cursor, today, monthOpen, onToggleMonth, mobileMonth, onStepMonth, countOf, marksOf, holidayMap, hasFilters, onOpenFilters, onPickDay, onToday, listOpen, onToggleList, legend }) => {
   const ws = startOfWeek(cursor);
   const week = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const gridStart = startOfWeek(startOfMonth(mobileMonth));
@@ -1290,18 +1560,29 @@ const MobileAgendaChrome: React.FC<{
   return (
     <div className="lg:hidden -mx-4 bg-surface border-b border-line select-none">
       <div className="flex items-center justify-between pl-4 pr-2 h-12">
-        <button type="button" onClick={onToggleMonth} aria-expanded={monthOpen} className="tap flex items-center gap-1 text-h3 text-heading rounded-chip focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700">
-          {MONTHS[shown.getMonth()]} <span className="font-normal text-n-500">{shown.getFullYear()}</span>
-          <ChevronDown className={`h-5 w-5 text-n-500 transition-transform ${monthOpen ? 'rotate-180' : ''}`} aria-hidden />
-        </button>
+        {listOpen ? (
+          <p className="text-h3 text-heading truncate">Todos os agendamentos</p>
+        ) : (
+          <button type="button" onClick={onToggleMonth} aria-expanded={monthOpen} className="tap flex items-center gap-1 text-h3 text-heading rounded-chip focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700">
+            {MONTHS[shown.getMonth()]} <span className="font-normal text-n-500">{shown.getFullYear()}</span>
+            <ChevronDown className={`h-5 w-5 text-n-500 transition-transform ${monthOpen ? 'rotate-180' : ''}`} aria-hidden />
+          </button>
+        )}
         <div className="flex items-center gap-0.5">
-          {monthOpen && (
+          {monthOpen && !listOpen && (
             <>
               <button type="button" onClick={() => onStepMonth(-1)} aria-label="Mês anterior" className="icon-chip h-10 w-10"><ChevronLeft className="h-5 w-5" /></button>
               <button type="button" onClick={() => onStepMonth(1)} aria-label="Próximo mês" className="icon-chip h-10 w-10"><ChevronRight className="h-5 w-5" /></button>
             </>
           )}
-          <button type="button" onClick={onToday} className="tap h-8 px-3 rounded-full border border-line text-caption font-semibold text-heading hover:bg-n-50 transition-ui">Hoje</button>
+          {!listOpen && <button type="button" onClick={onToday} className="tap h-8 px-3 rounded-full border border-line text-caption font-semibold text-heading hover:bg-n-50 transition-ui">Hoje</button>}
+          {/* Buscar: troca a grade pela lista de agendamentos (a mesma da aba), com a busca no topo.
+              Com o mês aberto a linha já leva as duas setas: o botão sai para o cabeçalho caber em tela de 360 px. */}
+          {!monthOpen && (
+            <button type="button" onClick={onToggleList} aria-label={listOpen ? 'Voltar para a grade' : 'Buscar na lista de agendamentos'} data-accent={listOpen ? 'true' : undefined} className="icon-chip h-10 w-10">
+              <Search className="h-5 w-5" />
+            </button>
+          )}
           <button type="button" onClick={onOpenFilters} aria-label="Filtros e opções" className="icon-chip h-10 w-10 relative">
             <SlidersHorizontal className="h-5 w-5" />
             {hasFilters && <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[color:var(--color-signal)]" aria-label="filtros ativos" />}
@@ -1309,7 +1590,8 @@ const MobileAgendaChrome: React.FC<{
         </div>
       </div>
 
-      {monthOpen ? (
+      {/* Na lista não há dia escolhido: a tira da semana e a legenda dão lugar à busca da lista. */}
+      {listOpen ? null : monthOpen ? (
         <div className="px-2 pb-2">
           <div className="grid grid-cols-7">
             {WEEKDAY_INITIALS.map((w, i) => <span key={i} className="text-center text-micro font-semibold text-n-500 py-1">{w}</span>)}
@@ -1317,7 +1599,7 @@ const MobileAgendaChrome: React.FC<{
           <div className="grid grid-cols-7">
             {grid.map((d) => {
               const iso = isoOf(d);
-              return <MobileDayCell key={iso} d={d} selected={sameDay(d, cursor)} isToday={sameDay(d, today)} dim={d.getMonth() !== mobileMonth.getMonth()} count={countOf(iso)} holiday={!!holidayMap[iso]} onPick={onPickDay} />;
+              return <MobileDayCell key={iso} d={d} selected={sameDay(d, cursor)} isToday={sameDay(d, today)} dim={d.getMonth() !== mobileMonth.getMonth()} count={countOf(iso)} marks={marksOf(iso)} holiday={!!holidayMap[iso]} onPick={onPickDay} />;
             })}
           </div>
         </div>
@@ -1330,7 +1612,7 @@ const MobileAgendaChrome: React.FC<{
               return (
                 <div key={iso} className="flex flex-col items-center">
                   <span className="text-micro font-semibold text-n-500">{WEEKDAY_INITIALS[i]}</span>
-                  <MobileDayCell d={d} selected={sameDay(d, cursor)} isToday={sameDay(d, today)} count={countOf(iso)} holiday={!!holidayMap[iso]} onPick={onPickDay} />
+                  <MobileDayCell d={d} selected={sameDay(d, cursor)} isToday={sameDay(d, today)} count={countOf(iso)} marks={marksOf(iso)} holiday={!!holidayMap[iso]} onPick={onPickDay} />
                 </div>
               );
             })}
@@ -1338,12 +1620,15 @@ const MobileAgendaChrome: React.FC<{
           <button type="button" onClick={() => onPickDay(addDays(cursor, 7))} aria-label="Próxima semana" className="icon-chip h-9 w-8 shrink-0"><ChevronRight className="h-4 w-4" /></button>
         </div>
       )}
+
+      {/* Legenda que filtra. Na lista ela não aparece: a lista traz as situações dela. */}
+      {!listOpen && legend}
     </div>
   );
 };
 
 /* ---------------- SEMANA (grade de horários, colunas por dia) ---------------- */
-const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onQuickBook, onMoveAppt, showWeekends, placeOfDay, metaOf }) => {
+const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holidayMap, blockByDate, lunchByWeekday, workByWeekday, extraByDate, activeOf, onSelectDay, onOpenAppt, onQuickBook, onMoveAppt, showWeekends, placeOfDay, metaOf, paintOf }) => {
   const ws = startOfWeek(cursor);
   const allDays = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
   const days = showWeekends ? allDays : allDays.filter(d => d.getDay() !== 0 && d.getDay() !== 6);
@@ -1397,9 +1682,14 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
           const isToday = sameDay(d, today);
           const holiday = holidayMap[iso];
           const count = activeOf(apptByDate[iso]).length;
+          // O que vale para o dia inteiro: dia extra, bloqueio do dia e as tarefas sem horário.
+          const isExtra = !!(extraByDate || {})[iso];
+          const dayBlocked = (blockByDate[iso] || []).some((b: TimeBlock) => b.block_type === 'full_day');
+          const looseTasks = (taskByDate[iso] || []).filter((t: Task) => !t.due_time && !t.done).length;
           return (
             <button
               key={iso}
+              type="button"
               onClick={() => onSelectDay(iso)}
               aria-current={isToday ? 'date' : undefined}
               className={`flex-1 min-w-0 py-2 px-1 text-center border-l border-line transition-ui hover:bg-n-50 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-wine-700 ${(holiday || d.getDay() === 0) ? 'bg-wine-50/60' : ''}`}
@@ -1408,6 +1698,13 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
               <span className={`mono mt-0.5 inline-flex items-center justify-center h-7 w-7 text-caption rounded-badge ${isToday ? 'bg-wine-700 text-white' : 'text-ink'}`}>{d.getDate()}</span>
               {placeOfDay?.(iso) && <p className="text-micro font-semibold text-n-600 truncate" title={placeOfDay(iso)}>{placeOfDay(iso)}</p>}
               {count > 0 && <p className="num text-micro font-semibold text-wine-700 truncate">{count}</p>}
+              {(isExtra || dayBlocked || looseTasks > 0) && (
+                <span className="mt-0.5 flex flex-wrap items-center justify-center gap-1">
+                  {isExtra && <span className="ag ag-block inline-flex items-center gap-0.5 rounded-badge px-1 text-micro font-semibold" data-kind="extra"><CalendarPlus className="h-3 w-3" aria-hidden />Extra</span>}
+                  {dayBlocked && <span className="ag ag-block inline-flex items-center gap-0.5 rounded-badge px-1 text-micro font-semibold" data-kind="block"><Lock className="h-3 w-3" aria-hidden />Bloqueado</span>}
+                  {looseTasks > 0 && <span className="ag ag-block num inline-flex items-center gap-0.5 rounded-badge px-1 text-micro font-semibold" data-kind="task" title={`${looseTasks} ${looseTasks === 1 ? 'tarefa sem horário' : 'tarefas sem horário'}`}><NotebookPen className="h-3 w-3" aria-hidden />{looseTasks}</span>}
+                </span>
+              )}
             </button>
           );
         })}
@@ -1431,6 +1728,7 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
             const isToday = sameDay(d, today);
             const appts: Appointment[] = activeOf(apptByDate[iso]).slice().sort((a: Appointment, b: Appointment) => a.start_time.localeCompare(b.start_time));
             const blocks: TimeBlock[] = (blockByDate[iso] || []).filter((b: TimeBlock) => b.block_type === 'custom_time' && b.start_time && b.end_time);
+            const dayBlocked = (blockByDate[iso] || []).some((b: TimeBlock) => b.block_type === 'full_day');
             const extra: ExtraMap[string] | undefined = (extraByDate || {})[iso];
             const lunch = extra ? extra.lunch : (lunchByWeekday || {})[d.getDay()];
             const work: WorkHours | undefined = extra ? extra.work : (workByWeekday || {})[d.getDay()];
@@ -1458,6 +1756,8 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
                 }}
               >
                 <OffHoursBands ranges={offHourRanges(work, rangeStartMin, endHour * 60)} yOf={yOf} />
+                {/* Dia bloqueado: a coluna inteira listrada (dá para encaixar mesmo assim). */}
+                {dayBlocked && <div className="ag ag-hatch absolute inset-0 pointer-events-none" data-kind="block" aria-hidden />}
 
                 {/* Camada de clique (encaixa cliente no horário tocado) */}
                 <button type="button" aria-label="Encaixar cliente neste horário"
@@ -1488,15 +1788,19 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
                   );
                 })}
 
-                {/* Almoço */}
+                {/* Intervalo */}
                 {lunch && (
-                  <div className="absolute left-0.5 right-0.5 rounded-chip bg-n-100 border border-line overflow-hidden pointer-events-none" style={{ top: yOf(tmin(lunch.start)), height: Math.max((tmin(lunch.end) - tmin(lunch.start)) * PXM, 12) }} aria-hidden />
+                  <div data-kind="break" className="ag ag-block ag-hatch absolute left-0.5 right-0.5 rounded-chip overflow-hidden pointer-events-none px-1" style={{ top: yOf(tmin(lunch.start)), height: Math.max((tmin(lunch.end) - tmin(lunch.start)) * PXM, 12) }}>
+                    {(tmin(lunch.end) - tmin(lunch.start)) * PXM >= 18 && (
+                      <p className="flex items-center gap-0.5 text-micro font-semibold truncate"><Coffee className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">Intervalo</span></p>
+                    )}
+                  </div>
                 )}
 
                 {/* Bloqueios */}
                 {blocks.map((b, i) => (
-                  <div key={`b${i}`} className="absolute left-0.5 right-0.5 rounded-badge bg-n-25 line-dashed overflow-hidden pointer-events-none px-1" style={{ top: yOf(tmin(b.start_time!)), height: Math.max((tmin(b.end_time!) - tmin(b.start_time!)) * PXM, 12) }}>
-                    <p className="num flex items-center gap-0.5 text-micro font-semibold text-n-600 truncate"><Lock className="h-4 w-4 shrink-0" aria-hidden /> {b.start_time!.substring(0, 5)}</p>
+                  <div key={`b${i}`} data-kind="block" className="ag ag-block ag-hatch absolute left-0.5 right-0.5 rounded-chip overflow-hidden pointer-events-none px-1" style={{ top: yOf(tmin(b.start_time!)), height: Math.max((tmin(b.end_time!) - tmin(b.start_time!)) * PXM, 12) }}>
+                    <p className="num flex items-center gap-0.5 text-micro font-semibold truncate"><Lock className="h-3 w-3 shrink-0" aria-hidden /> {b.start_time!.substring(0, 5)}</p>
                   </div>
                 ))}
 
@@ -1510,21 +1814,28 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
                 {/* Agendamentos */}
                 {placed.map(({ a, s, e, lane }) => {
                   const m: StatusMeta = metaOf(a);
+                  const paint: Paint = paintOf(a);
+                  const KindIcon = KIND_ICON[paint['data-kind']];
                   const w = 100 / laneCount;
                   const height = Math.max((e - s) * PXM, 20);
                   const off = isOffHours(work, s, e);
                   return (
-                    <button key={a.id} draggable onDragStart={(ev) => apptDragStart(ev, a.id)} onClick={() => onSelectDay(iso)} title={off ? 'Fora do expediente · arraste para reagendar · clique para ver' : 'Arraste para reagendar · clique para ver'}
-                      className={`absolute z-10 text-left rounded-badge border overflow-hidden cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wine-700 flex ${m.block}`}
+                    <button key={a.id} type="button" draggable onDragStart={(ev) => apptDragStart(ev, a.id)} onClick={() => onOpenAppt(a)}
+                      title={`${a.client_name} · ${m.label}${off ? ' · fora do expediente' : ''} · clique para abrir · arraste para reagendar`}
+                      aria-label={`${a.client_name}, ${a.start_time.substring(0, 5)}, ${m.label}`}
+                      {...paint}
+                      className="ag ag-block absolute z-10 text-left rounded-badge overflow-hidden cursor-grab active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-wine-700 flex"
                       style={{ top: yOf(s) + 1, height: height - 2, left: `calc(${lane * w}% + 2px)`, width: `calc(${w}% - 4px)` }}>
-                      <span className={`w-[3px] shrink-0 ${m.bar}`} aria-hidden />
+                      <span className="ag-bar w-[3px] shrink-0" aria-hidden />
                       <span className="min-w-0 flex-1 px-1 py-0.5">
                         {height >= 34 && (
-                          <span className="mono-micro text-n-500 block leading-tight">{a.start_time.substring(0, 5)}</span>
+                          <span className="mono-micro flex items-center gap-0.5 leading-tight opacity-90">
+                            <KindIcon className="h-3 w-3 shrink-0" aria-hidden />{a.start_time.substring(0, 5)}
+                          </span>
                         )}
                         <span className="flex items-center gap-0.5 min-w-0">
-                          {off && <Moon className="h-3 w-3 shrink-0 text-warning" aria-label="Fora do expediente" />}
-                          <span className="text-micro font-semibold truncate leading-tight">{a.client_name.split(' ')[0]}</span>
+                          {off && <Moon className="h-3 w-3 shrink-0" aria-label="Fora do expediente" />}
+                          <span className="ag-name text-micro font-semibold truncate leading-tight">{a.client_name.split(' ')[0]}</span>
                         </span>
                       </span>
                     </button>
@@ -1534,9 +1845,10 @@ const WeekView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
                 {/* Tarefas com horário */}
                 {tTasks.map((t) => (
                   <div key={`t${t.id}`} onClick={(ev) => { ev.stopPropagation(); onSelectDay(iso); }}
-                    className={`absolute z-10 left-0.5 right-0.5 flex items-center gap-1 rounded-chip border px-1 py-0.5 cursor-pointer shadow-xs bg-wine-50 border-wine-100 text-wine-700 ${t.done ? 'opacity-50 line-through' : ''}`}
+                    data-kind="task" title={`${t.due_time!.substring(0, 5)} · ${t.content}`}
+                    className={`ag ag-block absolute z-10 left-0.5 right-0.5 flex items-center gap-1 rounded-chip px-1 py-0.5 cursor-pointer shadow-xs ${t.done ? 'opacity-50 line-through' : ''}`}
                     style={{ top: yOf(tmin(t.due_time!)), height: 20 }}>
-                    <NotebookPen className="h-4 w-4 shrink-0" aria-hidden /><span className="text-micro font-semibold truncate">{t.content}</span>
+                    <NotebookPen className="h-3.5 w-3.5 shrink-0" aria-hidden /><span className="text-micro font-semibold truncate">{t.content}</span>
                   </div>
                 ))}
               </div>
@@ -1591,32 +1903,37 @@ const YearView: React.FC<any> = ({ cursor, today, apptByDate, taskByDate, holida
 };
 
 /* ---------------- DETALHE DO DIA ---------------- */
-const STATUS_OPTIONS: { value: AppointmentStatus; label: string }[] = [
-  { value: 'pending', label: 'Pendente' },
-  { value: 'confirmed', label: 'Confirmado' },
-  { value: 'completed', label: 'Finalizado' },
-  { value: 'cancelled', label: 'Cancelado' },
-  { value: 'no_show', label: 'Falta' },
-];
+const quickBtn = 'tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold rounded-chip border transition-ui disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700';
+const iconBtn = 'h-9 w-9 inline-flex items-center justify-center rounded-chip text-n-500 hover:bg-n-100 transition-ui disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700';
 
 const DayDetail: React.FC<{
   iso: string; appts: Appointment[]; tasks: Task[]; holiday?: Holiday; blocks: TimeBlock[];
-  reminderTemplate?: string; services: Service[]; onClose: () => void;
+  /** Dia extra aberto nesta data, e o intervalo que vale nela. */
+  extra?: ExtraMap[string]; lunch?: { start: string; end: string };
+  onClose: () => void;
   /** Local do dia e de cada agendamento (só com vários locais). */
-  dayPlace?: string | null; placeOfAppt?: (a: Appointment) => string | null; placeMsgOfAppt?: (a: Appointment) => string | undefined;
-  /** Id do local de uma data: decide o preço ao remarcar (só com vários locais). */
-  placeIdOn?: (iso: string) => string | null;
+  dayPlace?: string | null; placeOfAppt?: (a: Appointment) => string | null;
   onAddTask: (iso: string, content: string, time: string) => Promise<{ success: boolean; error?: string }>;
-  onToggleTask: (t: Task) => void; onRemoveTask: (t: Task) => void; onRemoveAppt: (id: string) => void;
-  onEditAppt: (apptId: string, patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => Promise<boolean>;
+  onToggleTask: (t: Task) => void; onRemoveTask: (t: Task) => void;
+  /** Abre a ficha do horário: tudo sobre ele e todas as ações. */
+  onOpenAppt: (a: Appointment) => void;
+  /** Abre a janela de editar (a mesma da aba Agendamentos). */
+  onEditAppt: (a: Appointment) => void;
   /** Abre a janela de finalizar (comanda) do atendimento. */
   onFinishAppt: (a: Appointment) => void;
   onQuickBook: (iso: string) => void;
   /** Rótulo do horário (com a recepção ligada, inclui "Cliente confirmou" e "Chegou"). */
   metaOf: (a: Appointment) => StatusMeta;
-  /** Recepção ligada: os botões de marcar. Sem isto, o painel é o de sempre. */
-  reception?: DayReception;
-}> = ({ iso, appts, tasks, holiday, blocks, reminderTemplate, services, dayPlace, placeOfAppt, placeMsgOfAppt, placeIdOn, onClose, onAddTask, onToggleTask, onRemoveTask, onRemoveAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, reception }) => {
+  /** A cor do horário, a mesma do bloco na grade. */
+  paintOf: (a: Appointment) => Paint;
+  serviceLabelOf: (a: Appointment) => string;
+  /** Confirmar, lembrete, excluir… as mesmas ações da aba Agendamentos. */
+  actions: AppointmentActions;
+  /** Recepção ligada: os botões "Cliente confirmou" e "Chegou". */
+  receptionOn: boolean;
+  todayISO: string;
+  reception: { busyId: string | null; setArrived: (a: Appointment, v: boolean) => void; setClientConfirmed: (a: Appointment, v: boolean) => void };
+}> = ({ iso, appts, tasks, holiday, blocks, extra, lunch, dayPlace, placeOfAppt, onClose, onAddTask, onToggleTask, onRemoveTask, onOpenAppt, onEditAppt, onFinishAppt, onQuickBook, metaOf, paintOf, serviceLabelOf, actions, receptionOn, todayISO, reception }) => {
   const [y, mo, d] = iso.split('-').map(Number);
   const dateObj = new Date(y, mo - 1, d);
   const longLabel = `${WEEKDAYS_SHORT[dateObj.getDay()]}, ${d} de ${MONTHS[mo - 1]} de ${y}`;
@@ -1624,8 +1941,7 @@ const DayDetail: React.FC<{
   const [newTask, setNewTask] = useState('');
   const [newTime, setNewTime] = useState('');
   const [saving, setSaving] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editSaving, setEditSaving] = useState(false);
+  const fullDayBlock = blocks.some(b => b.block_type === 'full_day');
 
   const submitTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1655,6 +1971,7 @@ const DayDetail: React.FC<{
               </span>
             )}
             <button
+              type="button"
               onClick={() => onQuickBook(iso)}
               className="tap mt-4 inline-flex items-center gap-1.5 h-11 px-4 bg-white/15 hover:bg-white/25 rounded-control text-label font-semibold transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
@@ -1662,6 +1979,7 @@ const DayDetail: React.FC<{
             </button>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Fechar detalhes do dia"
             className="tap shrink-0 h-11 w-11 inline-flex items-center justify-center rounded-control hover:bg-white/12 transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
@@ -1671,14 +1989,17 @@ const DayDetail: React.FC<{
         </div>
 
         <div className="flex-1 overflow-y-auto scroll-touch p-5 space-y-6">
-          {/* Tarefas / notas do dia */}
+          {/* Tarefas e lembretes do dia */}
           <div>
-            <p className="overline text-n-500 mb-2 flex items-center gap-1.5"><NotebookPen className="h-4 w-4" aria-hidden /> Tarefas e notas</p>
+            <p className="overline text-n-500 mb-2 flex items-center gap-1.5">
+              <span className="ag ag-text" data-kind="task"><NotebookPen className="h-4 w-4" aria-hidden /></span> Tarefas e lembretes
+            </p>
             <form onSubmit={submitTask} className="flex gap-2 mb-3">
               <input
                 value={newTask}
                 onChange={(e) => setNewTask(e.target.value)}
-                placeholder="Nova tarefa neste dia…"
+                placeholder="Nova tarefa ou lembrete…"
+                aria-label="Nova tarefa ou lembrete neste dia"
                 className="field-input flex-1 min-w-0"
               />
               <input
@@ -1695,25 +2016,25 @@ const DayDetail: React.FC<{
               {tasks.length === 0 ? (
                 <p className="text-caption text-n-500 py-1">Nenhuma tarefa para este dia.</p>
               ) : tasks.map((t) => (
-                <div key={t.id} className="group flex items-center gap-2.5 rounded-control border border-line px-2.5 py-2">
+                <div key={t.id} data-kind="task" className={`ag ag-block group flex items-center gap-2.5 rounded-control px-2.5 py-2 ${t.done ? 'opacity-60' : ''}`}>
                   <button
                     type="button"
                     onClick={() => onToggleTask(t)}
                     role="checkbox"
                     aria-checked={t.done}
                     aria-label={`Marcar "${t.content}" como concluída`}
-                    className={`h-5 w-5 shrink-0 rounded-chip border flex items-center justify-center transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${t.done ? 'bg-wine-700 border-wine-700 text-white' : 'border-n-300 hover:border-wine-700'}`}
+                    className={`h-5 w-5 shrink-0 rounded-chip border flex items-center justify-center transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${t.done ? 'bg-wine-700 border-wine-700 text-white' : 'bg-surface border-n-300 hover:border-wine-700'}`}
                   >
                     {t.done && <Check className="h-4 w-4" />}
                   </button>
-                  <span className={`flex-1 text-label ${t.done ? 'line-through text-n-500' : 'text-ink'}`}>
-                    {t.due_time ? <b className="num text-wine-700">{t.due_time.substring(0, 5)} </b> : ''}{t.content}
+                  <span className={`flex-1 min-w-0 break-words text-label ${t.done ? 'line-through' : ''}`}>
+                    {t.due_time ? <b className="num">{t.due_time.substring(0, 5)} </b> : ''}{t.content}
                   </span>
                   <button
                     type="button"
                     onClick={() => onRemoveTask(t)}
                     aria-label={`Excluir tarefa "${t.content}"`}
-                    className="h-9 w-9 inline-flex items-center justify-center shrink-0 rounded-chip text-n-500 hover:bg-n-100 hover:text-danger transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
+                    className="h-9 w-9 inline-flex items-center justify-center shrink-0 rounded-chip opacity-70 hover:opacity-100 hover:bg-surface transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -1725,129 +2046,141 @@ const DayDetail: React.FC<{
           {/* Agendamentos do dia */}
           <div>
             <p className="overline text-n-500 mb-2 flex items-center gap-1.5"><CalendarDays className="h-4 w-4" aria-hidden /> Agendamentos</p>
-            {blocks.length > 0 && (
-              <div className="rounded-control border border-line bg-n-50 p-3 text-caption text-n-600 mb-3">
-                <p className="text-label font-semibold text-heading mb-1">Bloqueios</p>
+
+            {/* O que vale para o dia: dia extra, intervalo e bloqueios, cada um na sua cor. */}
+            {(extra?.work || (lunch && !fullDayBlock) || blocks.length > 0) && (
+              <div className="space-y-1.5 mb-3">
+                {extra?.work && (
+                  <p className="ag ag-block flex items-center gap-2 rounded-control px-3 py-2 text-caption font-semibold" data-kind="extra">
+                    <CalendarPlus className="h-4 w-4 shrink-0" aria-hidden />
+                    <span className="num">Dia extra · das {hhmmOf(extra.work.start)} às {hhmmOf(extra.work.end)}</span>
+                  </p>
+                )}
+                {lunch && !fullDayBlock && (
+                  <p className="ag ag-block ag-hatch flex items-center gap-2 rounded-control px-3 py-2 text-caption font-semibold" data-kind="break">
+                    <Coffee className="h-4 w-4 shrink-0" aria-hidden />
+                    <span className="num">Intervalo · {lunch.start.substring(0, 5)}–{lunch.end.substring(0, 5)}</span>
+                  </p>
+                )}
                 {blocks.map((b) => (
-                  <p key={b.id} className="num">
-                    • {b.block_type === 'full_day' ? 'Dia inteiro' : `${b.start_time?.substring(0, 5)}–${b.end_time?.substring(0, 5)}`}{b.reason ? ` — ${b.reason}` : ''}
+                  <p key={b.id} className="ag ag-block ag-hatch flex items-center gap-2 rounded-control px-3 py-2 text-caption font-semibold" data-kind="block">
+                    <Lock className="h-4 w-4 shrink-0" aria-hidden />
+                    <span className="num min-w-0 break-words">
+                      Bloqueio · {b.block_type === 'full_day' ? 'dia inteiro' : `${b.start_time?.substring(0, 5)}–${b.end_time?.substring(0, 5)}`}{b.reason ? ` — ${b.reason}` : ''}
+                    </span>
                   </p>
                 ))}
               </div>
             )}
+
             {ordered.length === 0 ? (
               <EmptyState
                 title="Nenhum agendamento"
                 description="Este dia ainda não tem horários marcados."
                 action={
-                  <Button variant="secondary" size="sm" onClick={() => onQuickBook(iso)} leadingIcon={<CalendarPlus className="h-4 w-4" />}>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => onQuickBook(iso)} leadingIcon={<CalendarPlus className="h-4 w-4" />}>
                     Encaixar cliente
                   </Button>
                 }
               />
             ) : ordered.map((a) => {
               const m: StatusMeta = metaOf(a);
-              const isEditing = editingId === a.id;
+              const paint = paintOf(a);
+              const KindIcon = KIND_ICON[paint['data-kind']];
+              const flags = appointmentActionFlags(a, { receptionOn, todayISO });
+              const busy = actions.busyId === a.id;
               return (
-                <div key={a.id} className="card mb-2 p-0 overflow-hidden">
+                <div key={a.id} className="ag card relative mb-2 p-0 overflow-hidden" {...paint}>
+                  {/* A mesma cor do bloco na grade, na aresta do cartão. */}
+                  <span className="ag-bar absolute left-0 top-0 bottom-0 w-1" aria-hidden />
                   {/* Cabeçalho do card */}
-                  <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2">
+                  <div className="flex items-center justify-between gap-2 pl-5 pr-3 pt-3 pb-1">
                     <span className="num inline-flex items-center gap-1.5 text-label font-semibold text-heading">
-                      <Clock className="h-4 w-4 text-n-500" aria-hidden />{a.start_time.substring(0, 5)}–{a.end_time.substring(0, 5)}
+                      <span className="ag-text"><KindIcon className="h-4 w-4" aria-hidden /></span>
+                      {a.start_time.substring(0, 5)}–{a.end_time.substring(0, 5)}
                     </span>
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-0.5">
                       <StatusPill tone={m.tone}>{m.label}</StatusPill>
-                      <button
-                        onClick={() => setEditingId(isEditing ? null : a.id)}
-                        aria-label={isEditing ? 'Fechar edição' : `Editar agendamento de ${a.client_name}`}
-                        aria-expanded={isEditing}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-chip text-n-500 hover:bg-n-100 hover:text-heading transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-                      >
+                      <button type="button" onClick={() => onEditAppt(a)} disabled={busy}
+                        aria-label={`Editar agendamento de ${a.client_name}`} className={`${iconBtn} hover:text-heading`}>
                         <Pencil className="h-4 w-4" />
                       </button>
-                      <button
-                        onClick={(e) => { e.stopPropagation(); onRemoveAppt(a.id); }}
-                        aria-label={`Excluir agendamento de ${a.client_name}`}
-                        className="h-9 w-9 inline-flex items-center justify-center rounded-chip text-n-500 hover:bg-n-100 hover:text-danger transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-                      >
+                      <button type="button" onClick={() => { void actions.remove(a); }} disabled={busy}
+                        aria-label={`Excluir agendamento de ${a.client_name}`} className={`${iconBtn} hover:text-danger`}>
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
-                  <div className="px-4 pb-3">
-                    <h4 className="text-label font-semibold text-heading">{a.client_name}</h4>
-                    <p className="text-caption text-n-500">{formatServiceNames(resolveAppointmentServices(a, services)) || a.service?.name}</p>
-                    {placeOfAppt?.(a) && (
-                      <p className={`mt-0.5 inline-flex items-center gap-1 text-caption font-semibold ${placeOfAppt(a) === dayPlace ? 'text-n-600' : 'text-warning'}`}>
-                        <MapPin className="h-3.5 w-3.5" aria-hidden /> {placeOfAppt(a)}
-                      </p>
-                    )}
-                  </div>
+                  {/* Quem e o quê: tocar aqui abre a ficha completa do horário. */}
+                  <button type="button" onClick={() => onOpenAppt(a)}
+                    className="group/ficha flex w-full items-center gap-2 pl-5 pr-3 pb-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-wine-700">
+                    <span className="min-w-0 flex-1">
+                      <span className={`block text-label font-semibold text-heading truncate ${a.status === 'cancelled' ? 'line-through' : ''}`}>{a.client_name}</span>
+                      <span className="block text-caption text-n-500 truncate">{serviceLabelOf(a)}</span>
+                      {placeOfAppt?.(a) && (
+                        <span className={`mt-0.5 inline-flex items-center gap-1 text-caption font-semibold ${placeOfAppt(a) === dayPlace ? 'text-n-600' : 'text-warning'}`}>
+                          <MapPin className="h-3.5 w-3.5" aria-hidden /> {placeOfAppt(a)}
+                        </span>
+                      )}
+                      {a.notes && <span className="mt-1 block text-caption text-n-600 border-l-2 border-wine-200 pl-2 line-clamp-2">{a.notes}</span>}
+                      {a.cancellation_reason && <span className="mt-1 block text-caption text-n-500 line-clamp-2">Motivo: {a.cancellation_reason}</span>}
+                    </span>
+                    <span className="shrink-0 inline-flex items-center text-caption font-semibold text-wine-700">
+                      Abrir <ChevronRight className="h-4 w-4 transition-transform group-hover/ficha:translate-x-0.5" aria-hidden />
+                    </span>
+                  </button>
 
-                  {/* Formulário de edição (inline) */}
-                  {isEditing && (
-                    <EditApptForm
-                      appt={a}
-                      services={services}
-                      placeIdOn={placeIdOn}
-                      saving={editSaving}
-                      onSave={async (patch) => {
-                        setEditSaving(true);
-                        const ok = await onEditAppt(a.id, patch);
-                        setEditSaving(false);
-                        if (ok) setEditingId(null);
-                      }}
-                      onCancel={() => setEditingId(null)}
-                    />
-                  )}
-
-                  {/* Finalizar e lembrete — só quando não está editando */}
-                  {!isEditing && a.status !== 'cancelled' && (
-                    <div className="px-4 pb-4 flex flex-wrap items-center gap-2">
-                      {a.status === 'confirmed' && (
-                        <button
-                          type="button"
-                          onClick={() => onFinishAppt(a)}
-                          className="tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold text-white bg-wine-700 hover:bg-wine-800 border border-wine-700 hover:border-wine-800 rounded-chip transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-                        >
+                  {/* Os atalhos do dia a dia; o resto está na ficha. */}
+                  {(flags.confirm || flags.finish || flags.reminder) && (
+                    <div className="pl-5 pr-3 pb-3 flex flex-wrap items-center gap-2">
+                      {flags.confirm && (
+                        <button type="button" disabled={busy}
+                          onClick={() => { void actions.changeStatus(a, 'confirmed', { undoTo: a.status }); }}
+                          className={`${quickBtn} text-white bg-wine-700 hover:bg-wine-800 border-wine-700 hover:border-wine-800`}>
+                          <Check className="h-4 w-4" aria-hidden /> Confirmar
+                        </button>
+                      )}
+                      {flags.finish && (
+                        <button type="button" disabled={busy} onClick={() => onFinishAppt(a)}
+                          className={`${quickBtn} text-white bg-wine-700 hover:bg-wine-800 border-wine-700 hover:border-wine-800`}>
                           <CheckCircle className="h-4 w-4" aria-hidden /> Finalizar
                         </button>
                       )}
-                      <a
-                        href={buildReminderLink(a, reminderTemplate, placeMsgOfAppt?.(a), reception?.linkOf(a))}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold text-success bg-success-bg hover:bg-success hover:text-white border border-success-border hover:border-success rounded-chip transition-ui focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-                      >
-                        <MessageCircle className="h-4 w-4" aria-hidden /> Enviar lembrete
-                      </a>
+                      {flags.reminder && (
+                        <a href={actions.reminderHref(a)} target="_blank" rel="noopener noreferrer"
+                          className={`${quickBtn} text-success bg-success-bg hover:bg-success hover:text-white border-success-border hover:border-success`}>
+                          <MessageCircle className="h-4 w-4" aria-hidden /> Enviar lembrete
+                        </a>
+                      )}
                     </div>
                   )}
 
                   {/* Recepção (opcional): o cliente confirmou e o cliente chegou.
                       São liga/desliga — um toque errado se corrige no mesmo botão. */}
-                  {!isEditing && reception && a.status === 'confirmed' && (
-                    <div className="px-4 pb-4 -mt-1 flex flex-wrap items-center gap-2" role="group" aria-label={`Recepção de ${a.client_name}`}>
-                      <button
-                        type="button"
-                        aria-pressed={!!a.client_confirmed_at}
-                        disabled={reception.busyId === a.id}
-                        onClick={() => reception.onClientConfirmed(a, !a.client_confirmed_at)}
-                        className={`tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold rounded-chip border transition-ui disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${
-                          a.client_confirmed_at
-                            ? 'bg-success-bg text-success border-success-border'
-                            : 'bg-surface text-n-700 border-line hover:bg-n-50'
-                        }`}
-                      >
-                        <UserCheck className="h-4 w-4" aria-hidden /> Cliente confirmou
-                      </button>
-                      {(a.arrived_at || canMarkArrival(a, reception.todayISO)) && (
+                  {(flags.toggleClientConfirmed || flags.toggleArrived) && (
+                    <div className="pl-5 pr-3 pb-3 -mt-1 flex flex-wrap items-center gap-2" role="group" aria-label={`Recepção de ${a.client_name}`}>
+                      {flags.toggleClientConfirmed && (
+                        <button
+                          type="button"
+                          aria-pressed={!!a.client_confirmed_at}
+                          disabled={reception.busyId === a.id}
+                          onClick={() => reception.setClientConfirmed(a, !a.client_confirmed_at)}
+                          className={`${quickBtn} ${
+                            a.client_confirmed_at
+                              ? 'bg-success-bg text-success border-success-border'
+                              : 'bg-surface text-n-700 border-line hover:bg-n-50'
+                          }`}
+                        >
+                          <UserCheck className="h-4 w-4" aria-hidden /> Cliente confirmou
+                        </button>
+                      )}
+                      {flags.toggleArrived && (
                         <button
                           type="button"
                           aria-pressed={!!a.arrived_at}
                           disabled={reception.busyId === a.id}
-                          onClick={() => reception.onArrived(a, !a.arrived_at)}
-                          className={`tap inline-flex items-center gap-1.5 h-9 px-3 text-caption font-semibold rounded-chip border transition-ui disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700 ${
+                          onClick={() => reception.setArrived(a, !a.arrived_at)}
+                          className={`${quickBtn} ${
                             a.arrived_at
                               ? 'bg-[color:var(--color-signal-bg)] text-[color:var(--color-signal-ink)] border-transparent'
                               : 'bg-surface text-n-700 border-line hover:bg-n-50'
@@ -1864,241 +2197,6 @@ const DayDetail: React.FC<{
           </div>
         </div>
       </aside>
-    </div>
-  );
-};
-
-/* ---- Formulário de edição de agendamento ---- */
-const EditApptForm: React.FC<{
-  appt: Appointment;
-  services: Service[];
-  /** Id do local de uma data (vários locais): o preço acompanha o dia escolhido. */
-  placeIdOn?: (iso: string) => string | null;
-  saving: boolean;
-  onSave: (patch: { date?: string; startTime?: string; endTime?: string; serviceId?: string; serviceIds?: string[]; notes?: string; status?: AppointmentStatus; paymentMethod?: string }) => void;
-  onCancel: () => void;
-}> = ({ appt, services, placeIdOn, saving, onSave, onCancel }) => {
-  const { error: toastError } = useToast();
-  const [date, setDate] = useState(appt.date);
-  const [startTime, setStartTime] = useState(appt.start_time.substring(0, 5));
-
-  // IDs iniciais dos serviços (suporte a multi-serviço)
-  const initialServiceIds = useMemo(() => {
-    const ids = serviceIdsOf(appt);
-    return ids.length > 0 ? ids : (appt.service_id ? [appt.service_id] : []);
-  }, [appt]);
-
-  const [serviceIds, setServiceIds] = useState<string[]>(initialServiceIds);
-  const [status, setStatus] = useState<AppointmentStatus>(appt.status);
-  const [notes, setNotes] = useState(appt.notes || '');
-  const [paymentMethod, setPaymentMethod] = useState(appt.payment_method || '');
-
-  // Lista de serviços disponíveis (ativos + serviços já selecionados no agendamento mesmo se inativos)
-  const availableServices = useMemo(() => {
-    return services.filter(s => s.is_active || initialServiceIds.includes(s.id));
-  }, [services, initialServiceIds]);
-
-  const selectedServices = useMemo(() => {
-    const byId = new Map(services.map(s => [s.id, s]));
-    return serviceIds.map(id => byId.get(id)).filter(Boolean) as Service[];
-  }, [services, serviceIds]);
-
-  const totalDurationMinutes = useMemo(() => {
-    return sumDurationMinutes(selectedServices);
-  }, [selectedServices]);
-
-  // Sem trocar o dia, o atendimento fica no local em que já estava; trocando,
-  // vale o local do dia novo (e o preço de lá).
-  const placeId = date === appt.date ? appt.location_id ?? null : placeIdOn?.(date) ?? null;
-  const totalPriceCents = useMemo(() => {
-    return sumPriceCents(selectedServices, placeId);
-  }, [selectedServices, placeId]);
-
-  const computedEndTime = (st: string, durMin: number) => {
-    if (!st) return appt.end_time.substring(0, 5);
-    const [h, m] = st.split(':').map(Number);
-    const total = h * 60 + m + (durMin > 0 ? durMin : 30);
-    return `${pad(Math.floor(total / 60) % 24)}:${pad(total % 60)}`;
-  };
-
-  const toggleService = (id: string) => {
-    setServiceIds(prev => {
-      return prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
-    });
-  };
-
-  const handleSave = () => {
-    if (serviceIds.length === 0) {
-      toastError('Atenção', 'Selecione ao menos um serviço.');
-      return;
-    }
-    const endTime = computedEndTime(startTime, totalDurationMinutes);
-    onSave({
-      date,
-      startTime: startTime + ':00',
-      endTime: endTime + ':00',
-      serviceId: serviceIds[0],
-      serviceIds,
-      notes,
-      status,
-      // Só manda quando mudou: não reescreve o que a cliente escolheu ao marcar.
-      ...(paymentMethod !== (appt.payment_method || '') && { paymentMethod }),
-    });
-  };
-
-  return (
-    <div className="border-t border-line bg-n-25 px-4 py-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <p className="overline text-n-500">Reagendar ou editar</p>
-        {serviceIds.length > 0 && (
-          <span className="text-micro font-semibold text-wine-700 bg-wine-50 px-2 py-0.5 rounded-full border border-wine-100">
-            {serviceIds.length} serviço{serviceIds.length > 1 ? 's' : ''}
-          </span>
-        )}
-      </div>
-
-      <div className="grid grid-cols-2 gap-2">
-        <div>
-          <label className="text-caption text-n-600 mb-1 block font-medium">Data</label>
-          <input
-            type="date"
-            value={date}
-            onChange={e => setDate(e.target.value)}
-            className="num w-full h-11 px-2.5 text-label text-ink border border-line rounded-control bg-surface transition-ui hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-          />
-        </div>
-        <div>
-          <label className="text-caption text-n-600 mb-1 block font-medium">Horário</label>
-          <input
-            type="time"
-            value={startTime}
-            onChange={e => setStartTime(e.target.value)}
-            className="num w-full h-11 px-2.5 text-label text-ink border border-line rounded-control bg-surface transition-ui hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-          />
-        </div>
-      </div>
-
-      {/* Seleção de Múltiplos Serviços */}
-      <div>
-        <label className="text-caption text-n-600 mb-1.5 flex items-center justify-between font-medium">
-          <span className="flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-wine-700" />
-            Serviços <span className="text-n-400 font-normal">(escolha um ou mais)</span>
-          </span>
-        </label>
-
-        {availableServices.length === 0 ? (
-          <p className="text-caption text-n-400 italic py-2">Nenhum serviço ativo cadastrado.</p>
-        ) : (
-          <div className="grid grid-cols-1 gap-1.5 max-h-48 overflow-y-auto pr-0.5">
-            {availableServices.map(s => {
-              const isSelected = serviceIds.includes(s.id);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => toggleService(s.id)}
-                  className={`flex items-center justify-between p-2.5 rounded-control text-left transition-ui border ${
-                    isSelected
-                      ? 'bg-wine-700 text-white border-wine-700 shadow-xs'
-                      : 'bg-surface text-ink border-line hover:border-wine-700/40 hover:bg-n-50'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0 pr-2">
-                    <div
-                      className={`h-4 w-4 rounded-chip border flex items-center justify-center shrink-0 transition-colors ${
-                        isSelected
-                          ? 'bg-white border-white text-wine-700'
-                          : 'border-n-300 bg-surface'
-                      }`}
-                    >
-                      {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
-                    </div>
-                    <span className="text-caption font-semibold truncate leading-tight">
-                      {s.name}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0 text-right">
-                    <span className={`num text-micro ${isSelected ? 'text-white/80' : 'text-n-500'}`}>
-                      {s.duration_minutes}min
-                    </span>
-                    <span className={`num text-caption font-semibold ${isSelected ? 'text-white' : 'text-ink'}`}>
-                      {formatPriceBRL(priceAt(s, placeId))}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Resumo de Duração, Término e Valor */}
-        {serviceIds.length > 0 ? (
-          <div className="mt-2 p-2.5 rounded-control bg-wine-50/70 border border-wine-100 flex items-center justify-between text-caption">
-            <span className="num font-semibold text-wine-900 flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5 text-wine-700" />
-              {totalDurationMinutes} min · Término: {computedEndTime(startTime, totalDurationMinutes)}
-            </span>
-            <span className="num font-bold text-wine-800">
-              Total: {formatPriceBRL(totalPriceCents)}
-            </span>
-          </div>
-        ) : (
-          <p className="text-micro text-danger mt-1.5 font-medium">
-            Selecione pelo menos um serviço.
-          </p>
-        )}
-      </div>
-
-      <div>
-        <label className="text-caption text-n-600 mb-1 block font-medium">Status</label>
-        <select
-          value={status}
-          onChange={e => setStatus(e.target.value as AppointmentStatus)}
-          className="w-full h-11 px-2.5 text-label text-ink border border-line rounded-control bg-surface transition-ui hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-        >
-          {STATUS_OPTIONS.map(o => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label className="text-caption text-n-600 mb-1 block font-medium">Forma de pagamento</label>
-        <select
-          value={paymentMethod}
-          onChange={e => setPaymentMethod(e.target.value)}
-          className="w-full h-11 px-2.5 text-label text-ink border border-line rounded-control bg-surface transition-ui hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-        >
-          <option value="">Não informado</option>
-          {/* Valor antigo ou escrito de outro jeito continua aparecendo. */}
-          {paymentMethod && ![...PAYMENT_METHODS, PAYMENT_UNDECIDED].includes(paymentMethod as never) && (
-            <option value={paymentMethod}>{paymentMethod}</option>
-          )}
-          {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
-          <option value={PAYMENT_UNDECIDED}>{PAYMENT_UNDECIDED}</option>
-        </select>
-      </div>
-
-      <div>
-        <label className="text-caption text-n-600 mb-1 block font-medium">Observações</label>
-        <textarea
-          rows={2}
-          value={notes}
-          onChange={e => setNotes(e.target.value)}
-          placeholder="Observações sobre o agendamento..."
-          className="w-full px-2.5 py-2 text-label text-ink border border-line rounded-control bg-surface resize-none transition-ui hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-700"
-        />
-      </div>
-
-      <div className="flex gap-2 pt-1">
-        <Button onClick={handleSave} loading={saving} disabled={serviceIds.length === 0} className="flex-1">
-          Salvar
-        </Button>
-        <Button variant="secondary" onClick={onCancel} disabled={saving} className="flex-1">
-          Cancelar
-        </Button>
-      </div>
     </div>
   );
 };

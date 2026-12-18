@@ -3,10 +3,10 @@
 import React, { useMemo, useState } from 'react';
 import { PAYMENT_METHODS as PAYMENT_OPTIONS, PAYMENT_UNDECIDED } from '@/lib/payment';
 import { useRouter } from 'next/navigation';
-import { Appointment, Setting, AppointmentStatus, Service, Client, Product, ProductSale, ProfessionalLocation, AvailabilityRule, ExtraDay } from '@/types/database';
+import { Appointment, Setting, Service, Client, Product, ProductSale, ProfessionalLocation, AvailabilityRule, ExtraDay } from '@/types/database';
 import {
   MessageCircle, Check, X, CheckCircle, Ban, Bell, Trash2, Plus, Pencil, RotateCcw, MoreHorizontal,
-  DoorOpen, UserCheck, MapPin,
+  DoorOpen, UserCheck, MapPin, ChevronLeft,
 } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import { Portal } from '../ui/Portal';
@@ -18,17 +18,19 @@ import { StatusPill } from '../ui/StatusPill';
 import { StatusLabel } from '../ui/StatusDot';
 import { EmptyState } from '../ui/EmptyState';
 import {
-  updateAppointmentStatusAction, deleteAppointmentAction, updateAppointmentAction,
   getTrashedAppointmentsAction, restoreAppointmentAction, purgeAppointmentAction,
 } from '@/app/actions/professional';
 import { createManualAppointmentAction } from '@/app/actions/booking';
 import { appointmentStatusMeta } from '@/lib/appointments/status';
-import { canMarkArrival, wantsPresenceLink } from '@/lib/appointments/presence';
+import { appointmentActionFlags, appointmentDurationMin, addMinutesToTime, matchesAppointmentSearch } from '@/lib/appointments/row-actions';
 import { useReception } from './useReception';
-import { resolveAppointmentServices, sumPriceCents, sumDurationMinutes, formatServiceNames, serviceIdsOf } from '@/lib/appointments/services';
-import { buildReminderLink, buildWhatsappLink, fillTemplate, formatDateBR, formatPriceBRL } from '@/lib/whatsapp';
+import { useAppointmentActions } from './useAppointmentActions';
+import { CancelAppointmentDialog } from './CancelAppointmentDialog';
+import { EditAppointmentModal } from './EditAppointmentModal';
+import { resolveAppointmentServices, sumPriceCents, sumDurationMinutes, formatServiceNames } from '@/lib/appointments/services';
+import { formatDateBR, formatPriceBRL } from '@/lib/whatsapp';
 import { productSaleRevenueCents } from '@/lib/finance';
-import { bookingLocationId, isMultiPlace, locationIdForDate, placeOfAppointment, resolveLocation } from '@/lib/locations/places';
+import { bookingLocationId, isMultiPlace, locationIdForDate, placeForMessage, placeOfAppointment, resolveLocation } from '@/lib/locations/places';
 import { priceAt } from '@/lib/locations/prices';
 import { FinishAppointmentModal } from './FinishAppointmentModal';
 
@@ -50,21 +52,18 @@ interface AppointmentsListProps {
   locations?: ProfessionalLocation[];
   availabilityRules?: AvailabilityRule[];
   extraDays?: ExtraDay[];
-}
-
-// Duração real usada no agendamento (fim − início, em minutos)
-function realDurationMin(app: Appointment): number {
-  const toMin = (t: string) => { const [h, m] = (t || '').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
-  return Math.max(0, toMin(app.end_time) - toMin(app.start_time));
-}
-
-// Soma minutos a um horário "HH:MM" e retorna "HH:MM"
-function addMinutes(time: string, minutes: number): string {
-  const [h, m] = time.split(':').map(Number);
-  const total = (h || 0) * 60 + (m || 0) + (minutes || 0);
-  const hh = Math.floor(((total % 1440) + 1440) % 1440 / 60);
-  const mm = ((total % 60) + 60) % 60;
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+  /**
+   * Dentro da Agenda (visão "Lista"): sai o cabeçalho de página e entra uma
+   * barra curta com Lixeira e Novo agendamento. O resto é a mesma lista.
+   */
+  embedded?: boolean;
+  /** Dentro da Agenda, no celular: o botão que volta para a grade. */
+  onBack?: () => void;
+  /** Filtro de situação controlado por quem embute (a Agenda usa o mesmo nos filtros dela). */
+  statusFilter?: string;
+  onStatusFilterChange?: (status: string) => void;
+  /** Depois de gravar: quem guarda uma cópia da lista atualiza na hora (null = foi para a lixeira). */
+  onAppointmentChanged?: (appointmentId: string, patch: Partial<Appointment> | null) => void;
 }
 
 export const AppointmentsList: React.FC<AppointmentsListProps> = ({
@@ -79,14 +78,24 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   locations = [],
   availabilityRules = [],
   extraDays = [],
+  embedded = false,
+  onBack,
+  statusFilter: statusFilterProp,
+  onStatusFilterChange,
+  onAppointmentChanged,
 }) => {
   const router = useRouter();
   const { success, error, info } = useToast();
   // Recepção (opcional, em Configurações): "Cliente confirmou" e "Chegou".
   const receptionOn = !!settings?.reception_enabled;
-  const reception = useReception({ professionalId, onChanged: () => router.refresh() });
+  const reception = useReception({
+    professionalId,
+    onChanged: (id, patch) => { onAppointmentChanged?.(id, patch); router.refresh(); },
+  });
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [ownStatusFilter, setOwnStatusFilter] = useState<string>('all');
+  const statusFilter = statusFilterProp ?? ownStatusFilter;
+  const setStatusFilter = (v: string) => { if (onStatusFilterChange) onStatusFilterChange(v); else setOwnStatusFilter(v); };
   // Celular: as ações de um horário ficam dobradas atrás do "⋯"; só um
   // cartão aberto por vez. E a lista entra por partes: 14 dias de cada vez.
   const [openActions, setOpenActions] = useState<string | null>(null);
@@ -111,15 +120,9 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   const [activeSuggestionIdx, setActiveSuggestionIdx] = useState<number | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // Edição de agendamento
+  // Edição de agendamento (a janela é a mesma da Agenda: EditAppointmentModal)
   const [editApp, setEditApp] = useState<Appointment | null>(null);
-  const [eServiceIds, setEServiceIds] = useState<string[]>([]);
-  const [eDate, setEDate] = useState('');
-  const [eTime, setETime] = useState('');
-  const [eDuration, setEDuration] = useState<number>(60);
-  const [eNotes, setENotes] = useState('');
-  const [ePaymentMethod, setEPaymentMethod] = useState('');
-  const [savingEdit, setSavingEdit] = useState(false);
+  const openEdit = (app: Appointment) => setEditApp(app);
 
   // Lixeira de agendamentos
   const [showTrash, setShowTrash] = useState(false);
@@ -253,35 +256,53 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
     }
   };
 
-  const [selectedApp, setSelectedApp] = useState<Appointment | null>(null);
-  const [showCancelDialog, setShowCancelDialog] = useState(false);
-  const [cancellationReason, setCancellationReason] = useState('');
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
   // Finalizar: a janela pergunta como foi pago e, para quem vende produto, se
   // a cliente vai levar algum (a comanda).
   const [finishing, setFinishing] = useState<Appointment | null>(null);
   const openFinish = (app: Appointment) => setFinishing(app);
 
+  const hojeISO = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
+  // Confirmar, falta, cancelar avisando, lembrete, conversa e excluir: as
+  // mesmas ações (e as mesmas regras) que a ficha do horário usa na Agenda.
+  const actions = useAppointmentActions({
+    professionalId,
+    settings,
+    presenceLinks,
+    todayISO: hojeISO,
+    // {local} do lembrete: onde vai ser o atendimento (só para quem atende em vários lugares).
+    placeMsgOf: (app) => (multiPlace ? placeForMessage(placeOfAppointment(app, availabilityRules, extraDays, locations)) : undefined),
+    onChanged: onAppointmentChanged,
+  });
+
+  // Quando a linha tem largura para abrir as ações ao lado (no hover) em vez de
+  // dobrá-las atrás do "…". A aba tem a tela toda a partir de `lg`; dentro da
+  // Agenda a coluna divide espaço com o calendário e os filtros, e só abre em `2xl`.
+  const row = embedded
+    ? {
+      narrowOnly: '2xl:hidden',
+      inlineActions: 'hidden 2xl:flex',
+      hoverToggles: 'hidden 2xl:group-hover:flex 2xl:group-focus-within:flex',
+      pill: 'max-2xl:hidden shrink-0 2xl:group-hover:hidden 2xl:group-focus-within:hidden',
+    }
+    : {
+      narrowOnly: 'lg:hidden',
+      inlineActions: 'hidden lg:flex',
+      hoverToggles: 'hidden lg:group-hover:flex lg:group-focus-within:flex',
+      pill: 'max-lg:hidden shrink-0 lg:group-hover:hidden lg:group-focus-within:hidden',
+    };
+
+  // A busca olha o nome, o WhatsApp e os serviços do horário (regra em lib/appointments/row-actions).
+  const matchesSearch = (app: Appointment) => matchesAppointmentSearch(app, searchTerm, apptServiceLabel(app));
   const filteredAppointments = initialAppointments.filter(app => {
-    const matchesSearch =
-      app.client_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      app.client_whatsapp.includes(searchTerm) ||
-      (app.service?.name || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = statusFilter === 'all' || app.status === statusFilter;
     const matchesDate = !dateFilter || app.date === dateFilter;
-    return matchesSearch && matchesStatus && matchesDate;
+    return matchesSearch(app) && matchesStatus && matchesDate;
   });
 
   /* A busca e a data continuam valendo na contagem; só o status é ignorado.
      Se a contagem ignorasse os outros filtros, a pílula prometeria 12
      pendentes e a lista entregaria 2. */
-  const semStatus = initialAppointments.filter(app => {
-    const matchesSearch =
-      app.client_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      app.client_whatsapp.includes(searchTerm) ||
-      (app.service?.name || '').toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesSearch && (!dateFilter || app.date === dateFilter);
-  });
+  const semStatus = initialAppointments.filter(app => matchesSearch(app) && (!dateFilter || app.date === dateFilter));
   const contar = (st: string) => st === 'all' ? semStatus.length : semStatus.filter(a => a.status === st).length;
 
   const STATUS_TABS = [
@@ -296,7 +317,6 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
   /* Lista plana vira lista POR DIA. É a mudança que mais se sente: em vez de
      56 linhas soltas, a profissional lê "Hoje / Amanhã / Sexta" e sabe onde
      está sem conferir data em cada linha. */
-  const hojeISO = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
   const amanhaISO = (() => { const d = new Date(); d.setDate(d.getDate()+1); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })();
   const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
   const rotuloDoDia = (iso: string) => {
@@ -321,89 +341,6 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         apps: apps.sort((x, y) => x.start_time.localeCompare(y.start_time)),
       }));
   })();
-
-  const handleUpdateStatus = async (id: string, status: AppointmentStatus, reason?: string, prevStatus?: AppointmentStatus) => {
-    setUpdatingId(id);
-    try {
-      const res = await updateAppointmentStatusAction(id, professionalId, status, reason);
-      if (res.success) {
-        // Oferece desfazer: volta ao status anterior
-        if (prevStatus && prevStatus !== status) {
-          success('Atualizado!', 'Status do agendamento alterado.', {
-            actionLabel: 'Desfazer',
-            onAction: async () => {
-              await updateAppointmentStatusAction(id, professionalId, prevStatus);
-              router.refresh();
-            },
-          });
-        } else {
-          success('Atualizado!', 'Status do agendamento alterado com sucesso.');
-        }
-        router.refresh();
-      } else {
-        error('Falha', res.error || 'Ocorreu um erro ao atualizar status.');
-      }
-    } catch (e) {
-      error('Erro', 'Ocorreu uma falha ao enviar solicitação.');
-    } finally {
-      setUpdatingId(null);
-      setShowCancelDialog(false);
-      setSelectedApp(null);
-      setCancellationReason('');
-    }
-  };
-
-  // ── Edição de agendamento ───────────────────────────────────────────────
-  const openEdit = (app: Appointment) => {
-    setEditApp(app);
-    setEServiceIds(serviceIdsOf(app));
-    setEDate(app.date);
-    setETime(app.start_time.substring(0, 5));
-    setEDuration(realDurationMin(app) || 60);
-    setENotes(app.notes || '');
-    setEPaymentMethod(app.payment_method || '');
-  };
-
-  const toggleEditService = (id: string) => {
-    setEServiceIds(prev => {
-      const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
-      const sum = sumDurationMinutes(activeServices.filter(s => next.includes(s.id)));
-      if (sum > 0) setEDuration(sum);
-      return next;
-    });
-  };
-
-  const saveEdit = async () => {
-    if (!editApp) return;
-    if (eServiceIds.length === 0) { error('Atenção', 'Selecione ao menos um serviço.'); return; }
-    setSavingEdit(true);
-    try {
-      const endTime = `${addMinutes(eTime, eDuration)}:00`;
-      const res = await updateAppointmentAction(editApp.id, professionalId, {
-        serviceId: eServiceIds[0],
-        serviceIds: eServiceIds,
-        date: eDate,
-        startTime: `${eTime}:00`,
-        endTime,
-        notes: eNotes || '',
-        paymentMethod: ePaymentMethod,
-      });
-      if (res.success) {
-        success('Agendamento atualizado!', 'As alterações foram salvas.');
-        setEditApp(null);
-        router.refresh();
-      } else {
-        error('Falha', res.error || 'Não foi possível salvar as alterações.');
-      }
-    } catch {
-      error('Erro', 'Falha ao salvar o agendamento.');
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-  // Sem trocar o dia, o atendimento fica no local em que já estava.
-  const ePlaceId = editApp && eDate === editApp.date ? editApp.location_id ?? null : placeOn(eDate);
-  const eTotalCents = sumPriceCents(activeServices.filter(s => eServiceIds.includes(s.id)), ePlaceId);
 
   // ── Lixeira de agendamentos ─────────────────────────────────────────────
   const openTrash = async () => {
@@ -440,60 +377,14 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
     }
   };
 
-  const handleDeleteAppt = async (id: string) => {
-    setUpdatingId(id);
-    try {
-      const res = await deleteAppointmentAction(id, professionalId);
-      if (res.success) {
-        success('Movido para a lixeira', 'O agendamento pode ser restaurado.', {
-          actionLabel: 'Desfazer',
-          onAction: async () => {
-            await restoreAppointmentAction(id, professionalId);
-            router.refresh();
-          },
-        });
-        router.refresh();
-      } else {
-        error('Falha', res.error || 'Ocorreu um erro ao excluir o agendamento.');
-      }
-    } catch (e) {
-      error('Erro', 'Ocorreu uma falha ao enviar solicitação.');
-    } finally {
-      setUpdatingId(null);
-    }
-  };
-
-  // Lembrete (24h) — abre WhatsApp com mensagem pronta
-  const handleReminder = (app: Appointment) => {
-    // Recepção ligada: o lembrete leva o link para o cliente confirmar a presença.
-    const presenceUrl = receptionOn && wantsPresenceLink(app, hojeISO) ? presenceLinks?.[app.id] : undefined;
-    window.open(buildReminderLink(app, settings?.whatsapp_confirmation_message, undefined, presenceUrl), '_blank');
-    info('Lembrete pronto', 'Abrimos o WhatsApp com a mensagem preenchida.');
-  };
-
-  // Mensagem de cancelamento
-  const handleCancelWhatsApp = (app: Appointment, reason: string) => {
-    const template = settings?.whatsapp_cancel_message ||
-      'Oi, {nome}! Seu agendamento de {servico} no dia {data} às {horario} precisou ser cancelado. Motivo: {motivo}.';
-    const msg = fillTemplate(template, {
-      nome: app.client_name.split(' ')[0],
-      servico: app.service?.name || '',
-      data: formatDateBR(app.date),
-      horario: app.start_time.substring(0, 5),
-      motivo: reason || app.cancellation_reason || 'readequação de agenda',
-    });
-    window.open(buildWhatsappLink(app.client_whatsapp, msg), '_blank');
-  };
-
   const iconBtn = 'tap flex flex-col items-center gap-0.5 px-2 py-1.5 rounded-xl transition-ui disabled:opacity-40';
   const iconLabel = 'text-caption font-bold leading-none';
 
   // Ações de um agendamento — reutilizadas na tabela (desktop) e nos cards (mobile)
   // Recepção: "Chegou" só no dia do atendimento; "Confirmou" enquanto o horário não passou.
-  const canToggleArrival = (app: Appointment) =>
-    receptionOn && app.status === 'confirmed' && (!!app.arrived_at || canMarkArrival(app, hojeISO));
-  const canToggleClientConfirmed = (app: Appointment) =>
-    receptionOn && app.status === 'confirmed' && app.date >= hojeISO;
+  const flagsOf = (app: Appointment) => appointmentActionFlags(app, { receptionOn, todayISO: hojeISO });
+  const canToggleArrival = (app: Appointment) => flagsOf(app).toggleArrived;
+  const canToggleClientConfirmed = (app: Appointment) => flagsOf(app).toggleClientConfirmed;
   const hasReceptionToggles = (app: Appointment) => canToggleArrival(app) || canToggleClientConfirmed(app);
 
   /** Os dois liga/desliga da recepção. Marcado, o botão fica pintado; outro toque desfaz. */
@@ -526,55 +417,79 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
     </>
   );
 
-  const AppointmentActions = ({ app }: { app: Appointment }) => (
-    <>
-      {app.status === 'pending' && (
-        <button onClick={() => handleUpdateStatus(app.id, 'confirmed', undefined, app.status)} disabled={updatingId === app.id} title="Confirmar" className={`${iconBtn} hover:text-success`}>
-          <Check className="h-4 w-4" />
-          <span className={iconLabel}>Confirmar</span>
+  const AppointmentActions = ({ app }: { app: Appointment }) => {
+    const f = flagsOf(app);
+    const busy = actions.busyId === app.id;
+    return (
+      <>
+        {f.confirm && (
+          <button type="button" onClick={() => { void actions.changeStatus(app, 'confirmed', { undoTo: app.status }); }} disabled={busy} title="Confirmar" className={`${iconBtn} hover:text-success`}>
+            <Check className="h-4 w-4" />
+            <span className={iconLabel}>Confirmar</span>
+          </button>
+        )}
+        {f.finish && (
+          <button type="button" onClick={() => openFinish(app)} disabled={busy} title="Marcar como finalizado" className={`${iconBtn} hover:bg-wine-50 text-wine-700`}>
+            <CheckCircle className="h-4 w-4" />
+            <span className={iconLabel}>Finalizar</span>
+          </button>
+        )}
+        {f.noShow && (
+          <button type="button" onClick={() => { void actions.changeStatus(app, 'no_show', { undoTo: app.status }); }} disabled={busy} title="Marcar falta (não compareceu)" className={`${iconBtn} hover:text-danger`}>
+            <Ban className="h-4 w-4" />
+            <span className={iconLabel}>Falta</span>
+          </button>
+        )}
+        {f.cancel && (
+          <button type="button" onClick={() => actions.askCancel(app)} disabled={busy} title="Cancelar" className={`${iconBtn} hover:bg-n-200 text-n-600`}>
+            <X className="h-4 w-4" />
+            <span className={iconLabel}>Cancelar</span>
+          </button>
+        )}
+        {f.reminder && (
+          <button type="button" onClick={() => actions.sendReminder(app)} title="Enviar lembrete no WhatsApp" className={`${iconBtn} hover:text-success border border-n-200`}>
+            <Bell className="h-4 w-4" />
+            <span className={iconLabel}>Lembrete</span>
+          </button>
+        )}
+        <button type="button" onClick={() => actions.openChat(app)} title="Abrir conversa no WhatsApp" className={`${iconBtn} hover:bg-n-50 text-n-600 border border-n-200`}>
+          <MessageCircle className="h-4 w-4" />
+          <span className={iconLabel}>WhatsApp</span>
         </button>
-      )}
-      {app.status === 'confirmed' && (
-        <button onClick={() => openFinish(app)} disabled={updatingId === app.id} title="Marcar como finalizado" className={`${iconBtn} hover:bg-wine-50 text-wine-700`}>
-          <CheckCircle className="h-4 w-4" />
-          <span className={iconLabel}>Finalizar</span>
+        <button type="button" onClick={() => openEdit(app)} title="Editar agendamento" className={`${iconBtn} hover:bg-n-50 text-n-600 hover:text-wine-700 border border-n-200`}>
+          <Pencil className="h-4 w-4" />
+          <span className={iconLabel}>Editar</span>
         </button>
-      )}
-      {(app.status === 'confirmed' || app.status === 'pending') && (
-        <button onClick={() => handleUpdateStatus(app.id, 'no_show', undefined, app.status)} disabled={updatingId === app.id} title="Marcar falta (não compareceu)" className={`${iconBtn} hover:text-danger`}>
-          <Ban className="h-4 w-4" />
-          <span className={iconLabel}>Falta</span>
+        <button type="button" onClick={() => { void actions.remove(app); }} disabled={busy} title="Excluir" className={`${iconBtn} hover:bg-n-50 text-n-600 hover:text-danger border border-n-200`}>
+          <Trash2 className="h-4 w-4" />
+          <span className={iconLabel}>Excluir</span>
         </button>
-      )}
-      {['pending', 'confirmed'].includes(app.status) && (
-        <button onClick={() => { setSelectedApp(app); setShowCancelDialog(true); }} disabled={updatingId === app.id} title="Cancelar" className={`${iconBtn} hover:bg-n-200 text-n-600`}>
-          <X className="h-4 w-4" />
-          <span className={iconLabel}>Cancelar</span>
-        </button>
-      )}
-      {app.status !== 'cancelled' && app.status !== 'no_show' && (
-        <button onClick={() => handleReminder(app)} title="Enviar lembrete no WhatsApp" className={`${iconBtn} hover:text-success border border-n-200`}>
-          <Bell className="h-4 w-4" />
-          <span className={iconLabel}>Lembrete</span>
-        </button>
-      )}
-      <button onClick={() => window.open(buildWhatsappLink(app.client_whatsapp, ''), '_blank')} title="Abrir conversa no WhatsApp" className={`${iconBtn} hover:bg-n-50 text-n-600 border border-n-200`}>
-        <MessageCircle className="h-4 w-4" />
-        <span className={iconLabel}>WhatsApp</span>
-      </button>
-      <button onClick={() => openEdit(app)} title="Editar agendamento" className={`${iconBtn} hover:bg-n-50 text-n-600 hover:text-wine-700 border border-n-200`}>
-        <Pencil className="h-4 w-4" />
-        <span className={iconLabel}>Editar</span>
-      </button>
-      <button onClick={() => handleDeleteAppt(app.id)} disabled={updatingId === app.id} title="Excluir" className={`${iconBtn} hover:bg-n-50 text-n-600 hover:text-danger border border-n-200`}>
-        <Trash2 className="h-4 w-4" />
-        <span className={iconLabel}>Excluir</span>
-      </button>
-    </>
-  );
+      </>
+    );
+  };
 
   return (
-    <div className="space-y-5">
+    // select-text: dentro da Agenda (que trava a seleção por causa do arrastar) os nomes,
+    // telefones e observações da lista continuam podendo ser copiados, como na aba.
+    <div className={`space-y-5 ${embedded ? 'select-text' : ''}`}>
+      {embedded ? (
+        /* Dentro da Agenda o título já está no topo dela: aqui ficam só as ações. */
+        <div className="flex flex-wrap items-center gap-2">
+          {onBack && (
+            <Button type="button" variant="ghost" size="sm" onClick={onBack} className="lg:hidden -ml-2" leadingIcon={<ChevronLeft className="h-4 w-4" />}>
+              Voltar para a grade
+            </Button>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={openTrash} leadingIcon={<Trash2 className="h-4 w-4" />}>
+              Lixeira
+            </Button>
+            <Button type="button" size="sm" onClick={openNew} leadingIcon={<Plus className="h-4 w-4" />}>
+              Novo agendamento
+            </Button>
+          </div>
+        </div>
+      ) : (
       <PageHeader
         trail={[
           'Agendamentos',
@@ -593,6 +508,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
           </>
         }
       />
+      )}
 
       {/* ---- Filtros ----
           O status era um <select> escondido dentro de um cartão cinza. Virou
@@ -691,7 +607,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                           <div className="min-w-0 flex-1">
                             <p className="text-body-sm font-semibold text-heading truncate">{app.client_name}</p>
                             <p className="mono-micro text-n-500 truncate mt-1">
-                              {apptServiceLabel(app)} · {realDurationMin(app)}MIN
+                              {apptServiceLabel(app)} · {appointmentDurationMin(app)}MIN
                               {apptTotalCents(app) > 0 ? ` · ${formatPriceBRL(apptTotalCents(app))}` : ''}
                             </p>
                             {/* Vários locais: o lugar aparece na linha quando não é o do
@@ -711,7 +627,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                             ))}
                             {/* Celular: o status vem aqui embaixo, em vez de disputar
                                 a largura com o nome na mesma linha. */}
-                            <span className="lg:hidden mt-1.5 block"><StatusLabel tone={m.tone}>{m.label}</StatusLabel></span>
+                            <span className={`${row.narrowOnly} mt-1.5 block`}><StatusLabel tone={m.tone}>{m.label}</StatusLabel></span>
                             {app.notes && (
                               <p className="mt-1.5 text-caption text-n-600 border-l-2 border-wine-200 pl-2">
                                 {app.notes}
@@ -729,7 +645,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                               de lugar com o selo no hover — a linha volta a
                               ter a altura do seu conteúdo. */}
                           <div className="shrink-0 flex items-center gap-2 self-center">
-                            <div className="hidden lg:flex items-center gap-1.5 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100">
+                            <div className={`${row.inlineActions} items-center gap-1.5 opacity-0 transition-opacity duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100`}>
                               <AppointmentActions app={app} />
                             </div>
                             {/* Recepção: no hover, o selo dá lugar aos botões que
@@ -737,29 +653,33 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                                 largura; reservados como as outras ações, tiravam
                                 metade do espaço do nome e do serviço a 1280px. */}
                             {hasReceptionToggles(app) && (
-                              <div className="hidden lg:group-hover:flex lg:group-focus-within:flex items-center gap-1.5">
+                              <div className={`${row.hoverToggles} items-center gap-1.5`}>
                                 {receptionToggles(app)}
                               </div>
                             )}
-                            <StatusPill tone={m.tone} className="max-lg:hidden shrink-0 lg:group-hover:hidden lg:group-focus-within:hidden">
+                            <StatusPill tone={m.tone} className={row.pill}>
                               {m.label}
                             </StatusPill>
                             {/* Celular: as ações dobram atrás deste botão. Sete
                                 botões sempre à vista em cada cartão era o que
                                 deixava a lista com cara de painel de controle. */}
-                            <button
-                              type="button"
-                              onClick={() => setOpenActions((o) => (o === app.id ? null : app.id))}
-                              aria-expanded={openActions === app.id}
-                              aria-label={openActions === app.id ? 'Esconder ações' : 'Ações deste horário'}
-                              className="lg:hidden icon-chip h-9 w-9"
-                            >
-                              <MoreHorizontal className="h-5 w-5" aria-hidden />
-                            </button>
+                            {/* O `icon-chip` vence o `hidden` da própria classe: quem
+                                some na tela larga é este invólucro. */}
+                            <span className={`${row.narrowOnly} inline-flex`}>
+                              <button
+                                type="button"
+                                onClick={() => setOpenActions((o) => (o === app.id ? null : app.id))}
+                                aria-expanded={openActions === app.id}
+                                aria-label={openActions === app.id ? 'Esconder ações' : 'Ações deste horário'}
+                                className="icon-chip h-9 w-9"
+                              >
+                                <MoreHorizontal className="h-5 w-5" aria-hidden />
+                              </button>
+                            </span>
                           </div>
                         </div>
                         {openActions === app.id && (
-                          <div className="lg:hidden flex items-center gap-1 flex-wrap px-4 pb-3 pt-2 border-t border-line">
+                          <div className={`${row.narrowOnly} flex items-center gap-1 flex-wrap px-4 pb-3 pt-2 border-t border-line`}>
                             {receptionToggles(app)}
                             <AppointmentActions app={app} />
                           </div>
@@ -782,43 +702,15 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
       )}
 
 
-      {/* Modal de Cancelamento */}
-      {showCancelDialog && selectedApp && (
-        <Portal>
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-wine-950/45 backdrop-blur-sm" onClick={() => setShowCancelDialog(false)} />
-          <div className="relative card p-6 max-w-md w-full mx-4 z-10 animate-fade-up">
-            <h3 className="text-h3 font-semibold text-ink tracking-tight">Cancelar Agendamento</h3>
-            <p className="mt-2 text-caption text-n-600 leading-relaxed">
-              Você está prestes a cancelar o agendamento de <strong className="text-ink">{selectedApp.client_name}</strong> em{' '}
-              {formatDateBR(selectedApp.date)} às {selectedApp.start_time.substring(0, 5)}.
-            </p>
-
-            <div className="mt-4">
-              <label className="mono-micro text-n-500 block mb-1.5">Motivo (opcional)</label>
-              <textarea
-                value={cancellationReason}
-                onChange={(e) => setCancellationReason(e.target.value)}
-                rows={2}
-                placeholder="Ex: imprevisto, readequação de agenda..."
-                className="field-input"
-              />
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2.5">
-              <button onClick={() => setShowCancelDialog(false)} className="px-4 py-2 border border-n-200 rounded-xl text-caption font-bold text-n-600 hover:bg-n-50">Voltar</button>
-              <button
-                onClick={() => { handleCancelWhatsApp(selectedApp, cancellationReason); handleUpdateStatus(selectedApp.id, 'cancelled', cancellationReason); }}
-                disabled={updatingId === selectedApp.id}
-                className="px-4 py-2 surface-wine text-white text-caption font-bold rounded-xl hover:opacity-95"
-              >
-                Cancelar e avisar no WhatsApp
-              </button>
-            </div>
-          </div>
-        </div>
-        </Portal>
-      )}
+      {/* Cancelar: a mesma janela da Agenda */}
+      <CancelAppointmentDialog
+        key={`cancelar:${actions.cancelTarget?.id ?? ''}`}
+        appointment={actions.cancelTarget}
+        busy={!!actions.cancelTarget && actions.busyId === actions.cancelTarget.id}
+        onClose={actions.closeCancel}
+        onConfirm={(app, reason) => { void actions.cancelWithNotice(app, reason); }}
+        origin={embedded ? 'Agenda' : 'Agendamentos'}
+      />
       {/* Modal: Novo agendamento manual (com duração personalizada) */}
       {showNew && (
         <Portal>
@@ -995,7 +887,7 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
                   <span className="text-caption text-n-400 mt-1 block">
                     Vale só para este agendamento — não altera a duração padrão do serviço.
                     {nTime && nDuration > 0 && (
-                      <> Ocupa <strong className="text-ink">{nTime}</strong> → <strong className="text-ink">{addMinutes(nTime, nDuration)}</strong>.</>
+                      <> Ocupa <strong className="text-ink">{nTime}</strong> → <strong className="text-ink">{addMinutesToTime(nTime, nDuration)}</strong>.</>
                     )}
                   </span>
                 </div>
@@ -1058,96 +950,19 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
         </Portal>
       )}
 
-      {/* Modal: Editar agendamento */}
-      {editApp && (
-        <Portal>
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-          <div className="absolute inset-0 bg-wine-950/45 backdrop-blur-sm" onClick={() => setEditApp(null)} />
-          <div className="relative card w-full sm:max-w-md mx-0 sm:mx-4 rounded-b-none sm:rounded-4xl p-6 z-10 animate-slide-up max-h-[92vh] overflow-y-auto safe-sheet">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-h3 font-semibold text-ink tracking-tight">Editar agendamento</h3>
-              <button onClick={() => setEditApp(null)} className="p-2 rounded-xl hover:bg-n-50 text-n-600"><X className="h-5 w-5" /></button>
-            </div>
-            <p className="text-caption text-n-600 mb-4">Cliente: <strong className="text-ink">{editApp.client_name}</strong></p>
-
-            <div className="space-y-3">
-              <div>
-                <label className="mono-micro text-n-500 block mb-1.5">Serviços * <span className="text-n-400 normal-case font-medium">(pode escolher mais de um)</span></label>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {activeServices.map(s => {
-                    const sel = eServiceIds.includes(s.id);
-                    return (
-                      <button key={s.id} type="button" onClick={() => toggleEditService(s.id)}
-                        className={`flex items-center justify-between py-2 px-3 rounded-xl text-caption font-semibold border transition-ui text-left ${
-                          sel ? 'bg-wine-700 text-white border-wine-700' : 'bg-white text-n-600 border-n-200 hover:border-wine-700/40'
-                        }`}>
-                        <span>{s.name} · {s.duration_minutes} min</span>
-                        <span className={sel ? 'text-white/90' : 'text-n-400'}>{formatPriceBRL(priceAt(s, ePlaceId))}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {eServiceIds.length > 0 && (
-                  <p className="text-caption font-bold text-wine-700 mt-1.5">Total: {formatPriceBRL(eTotalCents)}</p>
-                )}
-                {placeNameOf(ePlaceId) && (
-                  <p className="mt-1 flex items-center gap-1 text-caption text-n-500">
-                    <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    Valores de {placeNameOf(ePlaceId)}, o local deste atendimento.
-                  </p>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mono-micro text-n-500 block mb-1.5">Data *</label>
-                  <input type="date" value={eDate} onChange={(e) => setEDate(e.target.value)}
-                    className="field-input" />
-                </div>
-                <div>
-                  <label className="mono-micro text-n-500 block mb-1.5">Início *</label>
-                  <input type="time" value={eTime} onChange={(e) => setETime(e.target.value)}
-                    className="field-input" />
-                </div>
-              </div>
-              <div>
-                <label className="mono-micro text-n-500 block mb-1.5">Duração (min) *</label>
-                <input type="number" min={5} step={5} value={eDuration}
-                  onChange={(e) => setEDuration(Math.max(5, parseInt(e.target.value, 10) || 0))}
-                  className="field-input" />
-                {eTime && eDuration > 0 && (
-                  <span className="text-caption text-n-400 mt-1 block">Ocupa <strong className="text-ink">{eTime}</strong> → <strong className="text-ink">{addMinutes(eTime, eDuration)}</strong>.</span>
-                )}
-              </div>
-              <div>
-                <label className="mono-micro text-n-500 block mb-1.5">Forma de pagamento</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {PAYMENT_METHODS.map(method => (
-                    <button key={method} type="button"
-                      onClick={() => setEPaymentMethod(ePaymentMethod === method ? '' : method)}
-                      className={`py-2 px-3 rounded-xl text-caption font-semibold border transition-ui text-left ${
-                        ePaymentMethod === method ? 'bg-wine-700 text-white border-wine-700' : 'bg-white text-n-600 border-n-200 hover:border-wine-700/40'
-                      }`}>
-                      {method}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <label className="mono-micro text-n-500 block mb-1.5">Observações</label>
-                <textarea value={eNotes} onChange={(e) => setENotes(e.target.value)} rows={2} placeholder="Opcional"
-                  className="field-input resize-y" />
-              </div>
-              <div className="flex justify-end gap-2.5 pt-1">
-                <button type="button" onClick={() => setEditApp(null)} className="px-4 py-2.5 border border-n-200 rounded-xl text-caption font-bold text-n-600 hover:bg-n-50">Cancelar</button>
-                <button type="button" onClick={saveEdit} disabled={savingEdit} className="tap px-4 py-2.5 surface-wine text-white text-caption font-bold rounded-xl hover:opacity-95 disabled:opacity-60">
-                  {savingEdit ? 'Salvando…' : 'Salvar alterações'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-        </Portal>
-      )}
+      {/* Editar: a mesma janela da Agenda */}
+      <EditAppointmentModal
+        key={`editar:${editApp?.id ?? ''}`}
+        appointment={editApp}
+        onClose={() => setEditApp(null)}
+        professionalId={professionalId}
+        services={services}
+        placeIdOn={placeOn}
+        placeNameOf={placeNameOf}
+        origin={embedded ? 'Agenda' : 'Agendamentos'}
+        onSaved={onAppointmentChanged}
+        comandaSaleIds={editApp ? (comandaByAppt.get(editApp.id) ?? []).map(s => s.id) : []}
+      />
 
       {/* Modal: Lixeira de agendamentos */}
       {showTrash && (
@@ -1193,12 +1008,14 @@ export const AppointmentsList: React.FC<AppointmentsListProps> = ({
 
       {/* Finalizar atendimento: a comanda (produtos + como foi pago) */}
       <FinishAppointmentModal
-        key={finishing?.id ?? 'fechada'}
+        key={`finalizar:${finishing?.id ?? ''}`}
         appointment={finishing}
         onClose={() => setFinishing(null)}
         professionalId={professionalId}
         services={services}
         products={products}
+        origin={embedded ? 'Agenda' : 'Agendamentos'}
+        onChanged={onAppointmentChanged}
       />
     </div>
   );

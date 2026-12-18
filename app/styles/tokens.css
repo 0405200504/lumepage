@@ -356,6 +356,59 @@
      uma linha. É sempre a superfície do card, nunca um traço. */
   --chart-gap:     var(--color-surface);
 
+  /* ------------------------------------------------------
+     AGENDA · uma cor para cada TIPO de coisa na grade
+     ---------------------------------------------------------
+     A agenda é a única tela em que a cor IDENTIFICA o bloco, como
+     num calendário: de relance, sem ler, a pessoa sabe onde estão
+     os horários, os lembretes e as pausas.
+
+     Aqui mora só a cor-base de cada tipo. Fundo, texto e contorno
+     do bloco saem dela por mistura (globals.css → `.ag-block`), por
+     isso o claro e o escuro seguem a mesma regra e o contraste do
+     texto é conferido num lugar só (scripts/test-agenda.mts).
+
+     O agendamento usa as quatro famílias de ESTADO do sistema —
+     âmbar, verde, azul e laranja-avermelhado, as mesmas das pílulas —
+     só mais vivas, porque aqui pintam área e não letra. "Chegou"
+     fica na cor de sinal (o vinho), como no resto do painel.
+
+     Os outros tipos usam matizes que NENHUM estado ocupa: violeta
+     (lembrete), turquesa (intervalo), rosa (dia extra) e grafite
+     (bloqueio). Assim um lembrete nunca é lido como "pendente".
+
+     `--agenda-s1..8` é a paleta da opção "cor por serviço": oito
+     matizes espaçados, na ordem em que os serviços foram criados.
+     Nenhum deles repete o violeta, o turquesa, o rosa ou o grafite
+     dos outros tipos: um serviço nunca se parece com um lembrete ou
+     um intervalo. `node scripts/test-agenda.mts` mede a distância
+     entre os tons e o contraste do texto, no claro e no escuro.
+     ------------------------------------------------------ */
+  --agenda-pending:   #DB9208;
+  --agenda-confirmed: #1F9D66;
+  --agenda-arrived:   #A94257;
+  --agenda-completed: #2E7FCC;
+  --agenda-noshow:    #D9482F;
+  --agenda-cancelled: #A9A5A6;
+  --agenda-task:      #7A5AD6;
+  --agenda-break:     #109DAE;
+  --agenda-block:     #6E696B;
+  --agenda-extra:     #C5459C;
+
+  --agenda-s1: #1F9D66;
+  --agenda-s2: #2E7FCC;
+  --agenda-s3: #DB9208;
+  --agenda-s4: #D9482F;
+  --agenda-s5: #6F8A1F;
+  --agenda-s6: #9B6A44;
+  --agenda-s7: #B883E6;
+  --agenda-s8: #EA7290;
+
+  /* Quanto da cor-base entra no fundo do bloco e no texto dele. */
+  --agenda-fill: 19%;
+  --agenda-edge: 34%;
+  --agenda-ink:  56%;
+
   /* Linhas — sobraram para divisória interna de card e de tabela.
      Estrutura de tela é feita com superfície e espaço, não com traço. */
   --line:        1px solid var(--color-line);
@@ -446,6 +499,30 @@
   --chart-neg:     var(--color-danger);
   --chart-gap:     var(--color-surface);
 
+  /* Agenda: no escuro a cor-base clareia (sobre #1B1819 a base do claro
+     some) e entra mais dela no fundo do bloco. */
+  --agenda-pending:   #E2A83C;
+  --agenda-confirmed: #4CC28C;
+  --agenda-arrived:   #DE8EA2;
+  --agenda-completed: #62A8E8;
+  --agenda-noshow:    #F07B63;
+  --agenda-cancelled: #6B6668;
+  --agenda-task:      #A690F2;
+  --agenda-break:     #48C4D2;
+  --agenda-block:     #9A9597;
+  --agenda-extra:     #E47CC1;
+  --agenda-s1: #4CC28C;
+  --agenda-s2: #62A8E8;
+  --agenda-s3: #E2A83C;
+  --agenda-s4: #F07B63;
+  --agenda-s5: #A9C452;
+  --agenda-s6: #C49A77;
+  --agenda-s7: #B3B9F1;
+  --agenda-s8: #ECA9B0;
+  --agenda-fill: 26%;
+  --agenda-edge: 40%;
+  --agenda-ink:  62%;
+
   --shadow-xs:   0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-sm:   0 1px 3px rgba(0, 0, 0, 0.45);
   --shadow-md:   0 10px 28px -14px rgba(0, 0, 0, 0.7), 0 2px 6px -3px rgba(0, 0, 0, 0.5);
@@ -531,6 +608,30 @@
   --chart-pos:     var(--color-success);
   --chart-neg:     var(--color-danger);
   --chart-gap:     var(--color-surface);
+
+  /* Agenda: no escuro a cor-base clareia (sobre #1B1819 a base do claro
+     some) e entra mais dela no fundo do bloco. */
+  --agenda-pending:   #E2A83C;
+  --agenda-confirmed: #4CC28C;
+  --agenda-arrived:   #DE8EA2;
+  --agenda-completed: #62A8E8;
+  --agenda-noshow:    #F07B63;
+  --agenda-cancelled: #6B6668;
+  --agenda-task:      #A690F2;
+  --agenda-break:     #48C4D2;
+  --agenda-block:     #9A9597;
+  --agenda-extra:     #E47CC1;
+  --agenda-s1: #4CC28C;
+  --agenda-s2: #62A8E8;
+  --agenda-s3: #E2A83C;
+  --agenda-s4: #F07B63;
+  --agenda-s5: #A9C452;
+  --agenda-s6: #C49A77;
+  --agenda-s7: #B3B9F1;
+  --agenda-s8: #ECA9B0;
+  --agenda-fill: 26%;
+  --agenda-edge: 40%;
+  --agenda-ink:  62%;
 
   --shadow-xs:   0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-sm:   0 1px 3px rgba(0, 0, 0, 0.45);
