@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ProfessionalLocation, Service } from '@/types/database';
-import { Plus, Pencil, Trash2, EyeOff, MapPin, X } from 'lucide-react';
+import { Plus, Pencil, Trash2, EyeOff, MapPin, X, ArrowUpDown, ChevronUp, ChevronDown } from 'lucide-react';
 import { useToast } from '../ui/Toast';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Button } from '../ui/Button';
@@ -21,6 +21,7 @@ import {
   createServiceAction,
   updateServiceAction,
   deleteServiceAction,
+  reorderServicesAction,
 } from '@/app/actions/professional';
 import { activeLocations } from '@/lib/locations/places';
 import { ownPriceAt, withLocationPrice } from '@/lib/locations/prices';
@@ -105,6 +106,39 @@ export const ServicesList: React.FC<ServicesListProps> = ({
   const [isActive, setIsActive] = useState(true);
   const [clientVisible, setClientVisible] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  /* Ordem dos serviços: a mesma da Minha Página e do agendamento da cliente. */
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [orderDraft, setOrderDraft] = useState<Service[]>([]);
+  const [savingOrder, setSavingOrder] = useState(false);
+  const openOrder = () => { setOrderDraft(services); setOrderOpen(true); };
+  const moveOrder = (index: number, delta: number) => {
+    setOrderDraft(prev => {
+      const to = index + delta;
+      if (to < 0 || to >= prev.length) return prev;
+      const next = [...prev];
+      [next[index], next[to]] = [next[to], next[index]];
+      return next;
+    });
+  };
+  const handleSaveOrder = async () => {
+    setSavingOrder(true);
+    try {
+      const res = await reorderServicesAction(professionalId, orderDraft.map(s => s.id));
+      if (res.success) {
+        setServices(orderDraft.map((s, i) => ({ ...s, sort_order: i })));
+        success('Ordem salva', 'Os serviços vão aparecer nessa ordem para as clientes.');
+        setOrderOpen(false);
+        router.refresh();
+      } else {
+        error('Não foi possível salvar', res.error || 'Tente novamente.');
+      }
+    } catch {
+      error('Erro', 'Falha ao salvar a ordem.');
+    } finally {
+      setSavingOrder(false);
+    }
+  };
 
   const filtrados = useMemo(() => {
     const q = busca.trim().toLowerCase();
@@ -274,6 +308,16 @@ export const ServicesList: React.FC<ServicesListProps> = ({
                 Preços por local
               </Button>
             )}
+            {services.length > 1 && (
+              <Button
+                variant="secondary"
+                size="md"
+                onClick={openOrder}
+                leadingIcon={<ArrowUpDown className="h-[18px] w-[18px]" />}
+              >
+                Ordenar
+              </Button>
+            )}
             <Button size="md" onClick={handleOpenCreate} leadingIcon={<Plus className="h-[18px] w-[18px]" />}>
               Novo serviço
             </Button>
@@ -307,7 +351,6 @@ export const ServicesList: React.FC<ServicesListProps> = ({
         <TechTable
           rows={filtrados}
           rowKey={(s) => s.id}
-          initialSort={{ key: 'name', dir: 'asc' }}
           empty={
             services.length === 0 ? (
               <EmptyState
@@ -630,6 +673,67 @@ export const ServicesList: React.FC<ServicesListProps> = ({
             </div>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={orderOpen}
+        onClose={() => setOrderOpen(false)}
+        busy={savingOrder}
+        trail={['Catálogo', 'Ordem']}
+        title="Ordem dos serviços"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setOrderOpen(false)} disabled={savingOrder}>
+              Cancelar
+            </Button>
+            <Button onClick={handleSaveOrder} loading={savingOrder}>
+              Salvar ordem
+            </Button>
+          </>
+        }
+      >
+        <p className="text-caption text-n-500 mb-3">
+          Use as setas para mudar a posição. É nessa ordem que os serviços aparecem na sua
+          página e no agendamento.
+        </p>
+        <ol className="space-y-1.5">
+          {orderDraft.map((s, i) => (
+            <li
+              key={s.id}
+              className="flex items-center gap-3 rounded-2xl bg-n-50 px-3 py-2"
+            >
+              <span className="num w-6 shrink-0 text-center text-caption text-n-500">{i + 1}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-body-sm text-ink truncate">{s.name}</p>
+                {(!s.is_active || s.client_visible === false) && (
+                  <p className="text-caption text-n-500">
+                    {!s.is_active ? 'Inativo' : 'Só no painel'}
+                  </p>
+                )}
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                aria-label={`Subir ${s.name}`}
+                disabled={i === 0 || savingOrder}
+                onClick={() => moveOrder(i, -1)}
+              >
+                <ChevronUp className="h-4 w-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                aria-label={`Descer ${s.name}`}
+                disabled={i === orderDraft.length - 1 || savingOrder}
+                onClick={() => moveOrder(i, 1)}
+              >
+                <ChevronDown className="h-4 w-4" />
+              </Button>
+            </li>
+          ))}
+        </ol>
       </Modal>
 
       {tableOpen && (

@@ -74,6 +74,8 @@ export interface Service {
    *  chave do local (ou null), vale `price_cents`. Requer migração v60; a regra
    *  mora em lib/locations/prices.ts. */
   location_prices?: Record<string, number> | null;
+  /** Posição escolhida pela profissional (v64). Null = vai para o fim, em ordem alfabética. */
+  sort_order?: number | null;
   created_at: string;
   updated_at: string;
 }

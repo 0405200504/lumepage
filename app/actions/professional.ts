@@ -213,6 +213,21 @@ export async function updateServiceAction(professionalId: string, serviceId: str
   }
 }
 
+/** Salva a ordem em que os serviços aparecem (painel, Minha Página e agendamento). */
+export async function reorderServicesAction(professionalId: string, orderedIds: string[]) {
+  try {
+    if (isDemo(professionalId)) return { success: true };
+    if (!await authorizeAction(professionalId)) {
+      return { success: false, error: 'Não autorizado.' };
+    }
+    const ids = Array.isArray(orderedIds) ? orderedIds.filter(id => typeof id === 'string').slice(0, 500) : [];
+    await dbService.reorderServices(professionalId, ids);
+    return { success: true };
+  } catch (e: any) {
+    return { success: false, error: e.message || 'Erro ao salvar a ordem.' };
+  }
+}
+
 export async function deleteServiceAction(professionalId: string, serviceId: string) {
   try {
     if (isDemo(professionalId)) return { success: true };

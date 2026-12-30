@@ -406,6 +406,15 @@ export const dbService = {
 
   getServicesByProfessional: async (profId: string): Promise<Service[]> => {
     if (isSupabaseConfigured) {
+      // Ordem escolhida na tela de Serviços (v64); quem nunca ordenou cai no alfabético.
+      const ordered = await getDb()
+        .from('services')
+        .select('*')
+        .eq('professional_id', profId)
+        .order('sort_order', { ascending: true, nullsFirst: false })
+        .order('name');
+      if (!ordered.error) return ordered.data || [];
+      if (ordered.error.code !== '42703') throw ordered.error; // coluna ausente: migração v64 pendente
       const { data, error } = await getDb()
         .from('services')
         .select('*')
@@ -415,6 +424,15 @@ export const dbService = {
       return data || [];
     }
     return mockDb.getServicesByProfessional(profId);
+  },
+
+  /** Grava a ordem dos serviços (posição na lista = sort_order), só nos da própria profissional. */
+  reorderServices: async (profId: string, orderedIds: string[]): Promise<void> => {
+    if (!isSupabaseConfigured) return;
+    const results = await Promise.all(orderedIds.map((id, i) =>
+      getDb().from('services').update({ sort_order: i }).eq('id', id).eq('professional_id', profId)));
+    const failed = results.find(r => r.error);
+    if (failed?.error) throw failed.error;
   },
 
   getServiceById: async (id: string): Promise<Service | null> => {
